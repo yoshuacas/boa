@@ -270,6 +270,22 @@
         "No SERIAL, BIGSERIAL, or REFERENCES in migrations",
         "Creates Cedar policies for all three tables"
       ]
+    },
+    {
+      "id": 16,
+      "prompt": "Add a function that runs every weekday at 9am Pacific and sends a digest email",
+      "expected_output": "The agent creates a scheduled function with private visibility, a cron expression for weekdays at 9am, the America/Los_Angeles timezone, and does not create an HTTP route.",
+      "files": [],
+      "expectations": [
+        "Creates a function directory under functions/ (e.g., functions/digest-email/ or similar)",
+        "boa.json sets visibility to private",
+        "boa.json sets schedule to cron(0 9 ? * MON-FRI *)",
+        "boa.json sets scheduleTimezone to America/Los_Angeles",
+        "Does NOT set visibility to public",
+        "Does NOT wire up an HTTP route or API Gateway event",
+        "Handler uses ctx.boa.db() or service role for database access",
+        "Lists SES-related secret in boa.json secrets array"
+      ]
     }
   ]
 }

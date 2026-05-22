@@ -1,7 +1,100 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import * as aws from '../lib/aws.mjs';
 import * as config from '../lib/config.mjs';
 import { pass, fail, header } from '../lib/output.mjs';
 import { hasBetterAuthSchema } from '../lib/auth-schema.mjs';
+import { discover } from '../lib/functions/discover.mjs';
+
+export async function verifySchedules(opts) {
+  const { localDescriptors, projectName, getSchedule } = opts;
+  const issues = [];
+
+  const localScheduled = localDescriptors.filter((f) => f.schedule);
+  const deployedSchedules = {};
+
+  for (const fn of localScheduled) {
+    const scheduleName = `${projectName}-${fn.name}`;
+    try {
+      const result = await getSchedule(scheduleName);
+      deployedSchedules[fn.name] = result.ScheduleExpression;
+    } catch {
+      deployedSchedules[fn.name] = null;
+    }
+  }
+
+  for (const fn of localScheduled) {
+    const deployed = deployedSchedules[fn.name];
+    if (!deployed) {
+      issues.push(`${fn.name}: local schedule not deployed`);
+    } else if (deployed !== fn.schedule) {
+      issues.push(
+        `${fn.name}: local ${fn.schedule} != deployed ${deployed}`,
+      );
+    }
+  }
+
+  return { passed: issues.length === 0, issues };
+}
+
+export async function verifyFunctions(opts) {
+  const {
+    localDescriptors,
+    deployedRegistry,
+    stackName,
+    ssmGetParameter,
+    probeRoute,
+  } = opts;
+
+  const issues = [];
+
+  const localNames = new Set(localDescriptors.map((f) => f.name));
+  const deployedNames = new Set(Object.keys(deployedRegistry));
+
+  for (const name of localNames) {
+    if (!deployedNames.has(name)) {
+      issues.push(`Function '${name}' is not deployed (run 'boa deploy')`);
+    }
+  }
+
+  for (const name of deployedNames) {
+    if (!localNames.has(name)) {
+      issues.push(`Function '${name}' is deployed but missing locally`);
+    }
+  }
+
+  for (const fn of localDescriptors) {
+    if (!fn.secrets || fn.secrets.length === 0) continue;
+    for (const secret of fn.secrets) {
+      const paramPath = `/${stackName}/functions/${fn.name}/${secret}`;
+      try {
+        await ssmGetParameter(paramPath);
+      } catch {
+        issues.push(
+          `Missing SSM parameter: ${paramPath}\n`
+            + `  Store it with: aws ssm put-parameter `
+            + `--name "${paramPath}" --value "..." --type String`,
+        );
+      }
+    }
+  }
+
+  const publicFns = localDescriptors.filter(
+    (f) => f.visibility === 'public',
+  );
+  for (const fn of publicFns) {
+    try {
+      const res = await probeRoute(fn.name);
+      if (res.status >= 500) {
+        issues.push(`Function '${fn.name}' is unreachable (HTTP ${res.status})`);
+      }
+    } catch {
+      issues.push(`Function '${fn.name}' is unreachable (timeout or network error)`);
+    }
+  }
+
+  return { passed: issues.length === 0, issues };
+}
 
 export default async function verify(_args) {
   const cfg = config.requireConfig();
@@ -210,6 +303,78 @@ export default async function verify(_args) {
       false,
       `S3 bucket has Block Public Access enabled — got: ${publicAccess}`
     );
+  }
+
+  // Check: Functions (registry + secrets + reachability)
+  const functionsDir = join(process.cwd(), 'functions');
+  if (existsSync(functionsDir)) {
+    console.log('Checking functions...');
+    let localDescriptors = [];
+    try {
+      localDescriptors = await discover(functionsDir);
+    } catch (err) {
+      check(false, `functions/ has invalid configuration: ${err.message}`);
+      localDescriptors = null;
+    }
+
+    if (localDescriptors) {
+      const deployedRegistry = cfg.functions
+        ? Object.fromEntries(
+          cfg.functions.map((f) => [f.name, {
+            visibility: f.visibility,
+            timeout: f.timeout ?? 30,
+            memory: f.memory ?? 256,
+            ...(f.schedule && {
+              schedule: f.schedule,
+              scheduleTimezone: f.scheduleTimezone,
+            }),
+          }]),
+        )
+        : {};
+
+      const fnResult = await verifyFunctions({
+        localDescriptors,
+        deployedRegistry,
+        stackName,
+        ssmGetParameter: async (name) => aws.ssmGetParameter(name, region),
+        probeRoute: async (name) => {
+          const url = `${apiUrl}/functions/v1/${name}`;
+          const code = aws.exec(
+            `curl -s -o /dev/null -w '%{http_code}' ${aws.shellEscape(url)}`,
+          );
+          return { status: parseInt(code, 10) || 0 };
+        },
+      });
+      if (fnResult.passed) {
+        check(true, 'Functions in sync (registry, secrets, reachability)');
+      } else {
+        for (const issue of fnResult.issues) {
+          check(false, issue);
+        }
+      }
+
+      const hasLocalSchedules = localDescriptors.some((f) => f.schedule);
+      if (hasLocalSchedules) {
+        const schedResult = await verifySchedules({
+          localDescriptors,
+          projectName: stackName,
+          getSchedule: async (name) => {
+            const out = aws.exec(
+              `aws scheduler get-schedule --name ${aws.shellEscape(name)} `
+                + `--region ${aws.shellEscape(region)} --output json`,
+            );
+            return JSON.parse(out);
+          },
+        });
+        if (schedResult.passed) {
+          check(true, 'Schedules in sync');
+        } else {
+          for (const issue of schedResult.issues) {
+            check(false, `Schedule drift: ${issue}`);
+          }
+        }
+      }
+    }
   }
 
   // Check: Reserved concurrency (ALB only)
