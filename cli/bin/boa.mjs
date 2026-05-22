@@ -28,6 +28,7 @@ Commands:
   extensions        List available extensions
   rotate-keys       Rotate anon and service role keys (90-day lifetime)
   functions         Manage custom functions (list, invoke, logs, remove)
+  studio <sub>      Manage BOA Studio (dev, deploy, update, remove)
   feedback          Submit feedback to improve BOA
 
 Options:
@@ -44,7 +45,7 @@ const COMMANDS = [
   'init', 'deploy', 'migrate', 'verify',
   'teardown', 'status', 'check', 'feedback',
   'extend', 'remove', 'extensions', 'rotate-keys',
-  'functions',
+  'functions', 'studio',
 ];
 
 if (!COMMANDS.includes(command)) {
