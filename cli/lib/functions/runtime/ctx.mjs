@@ -21,6 +21,10 @@ function verifyHs256(token, secret) {
 }
 
 function extractAuth(event, opts) {
+  if (event._boaInternal && event._boaInternal.scheduledAt) {
+    return { role: 'service_role', userId: '', email: '', jwt: '' };
+  }
+
   const headers = event.headers || {};
   const jwtSecret = opts.jwtSecret || '';
   const anonKey = opts.anonKey || '';

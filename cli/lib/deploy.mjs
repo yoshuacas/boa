@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { exec, run, shellEscape } from './aws.mjs';
 import { discover } from './functions/discover.mjs';
 import { packageFunctions } from './functions/package.mjs';
+import { generateSchedulesTemplate } from './functions/schedule.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const LAMBDA_SRC_DIR = join(__dirname, '..', 'templates', 'lambda');
@@ -583,8 +584,13 @@ export async function packageArtifacts({
 
   const functionsDir = join(dir, 'functions');
   let functionsKey = '';
+  let schedulesTemplateUrl = '';
+  let functionsCount = 0;
+  let scheduledCount = 0;
   if (existsSync(functionsDir)) {
     const descriptors = await discover(functionsDir);
+    functionsCount = descriptors.length;
+    scheduledCount = descriptors.filter((d) => d.schedule).length;
     const { zipBuffer } = await packageFunctions(descriptors);
     const hash = createHash('sha256').update(zipBuffer).digest('hex');
     functionsKey = `functions/${hash}.zip`;
@@ -596,9 +602,28 @@ export async function packageArtifacts({
         `--region ${shellEscape(region)} --quiet`
       );
     }
+
+    const schedulesYaml = generateSchedulesTemplate(descriptors);
+    if (schedulesYaml) {
+      const schedHash = createHash('sha256').update(schedulesYaml).digest('hex');
+      const schedKey = `schedules/${schedHash}.yaml`;
+      if (!isTestMode) {
+        const schedPath = join(dir, '.boa', 'build', 'schedules.yaml');
+        writeFileSync(schedPath, schedulesYaml);
+        exec(
+          `aws s3 cp ${shellEscape(schedPath)} s3://${bucket}/${schedKey} ` +
+          `--region ${shellEscape(region)} --quiet`
+        );
+      }
+      schedulesTemplateUrl =
+        `https://${bucket}.s3.${region}.amazonaws.com/${schedKey}`;
+    }
   }
 
-  return { bucket, lambdaKey, functionsKey, templateUrl, accountId };
+  return {
+    bucket, lambdaKey, functionsKey, schedulesTemplateUrl,
+    templateUrl, accountId, functionsCount, scheduledCount,
+  };
 }
 
 export async function deployFunctions({

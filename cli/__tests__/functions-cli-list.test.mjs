@@ -77,4 +77,47 @@ describe('functions CLI list subcommand', () => {
       `output should include deploy hint, got: ${output}`
     );
   });
+
+  it('shows schedule column when at least one function has a schedule', async () => {
+    const deployedRegistry = {
+      hello: { visibility: 'public', timeout: 30, memory: 256 },
+      'daily-cleanup': { visibility: 'private', timeout: 30, memory: 256, schedule: 'cron(0 9 * * ? *)' },
+    };
+
+    const localDescriptors = [
+      { name: 'hello', visibility: 'public', timeout: 30, memory: 256 },
+      { name: 'daily-cleanup', visibility: 'private', timeout: 30, memory: 256, schedule: 'cron(0 9 * * ? *)' },
+    ];
+
+    let output = '';
+    const mockPrint = (text) => { output += text + '\n'; };
+
+    await listFunctions({ deployedRegistry, localDescriptors, print: mockPrint });
+
+    assert.ok(
+      output.includes('cron(0 9 * * ? *)'),
+      `output should include schedule expression, got: ${output}`,
+    );
+  });
+
+  it('does not show schedule column when no functions have schedules', async () => {
+    const deployedRegistry = {
+      hello: { visibility: 'public', timeout: 30, memory: 256 },
+    };
+
+    const localDescriptors = [
+      { name: 'hello', visibility: 'public', timeout: 30, memory: 256 },
+    ];
+
+    let output = '';
+    const mockPrint = (text) => { output += text + '\n'; };
+
+    await listFunctions({ deployedRegistry, localDescriptors, print: mockPrint });
+
+    const helloLine = output.split('\n').find((l) => l.includes('hello'));
+    assert.ok(
+      helloLine.trimEnd() === helloLine,
+      `should not have trailing whitespace when no schedules exist`,
+    );
+  });
 });

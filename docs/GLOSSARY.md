@@ -95,6 +95,9 @@ Use these terms consistently across all BOA materials: website, CLI output, skil
 | **FunctionsLambda** | Shared Lambda running all user functions | Technical docs only, never developer-facing |
 | **ctx** | Context object passed to function handlers | Contains role, userId, db, boa, logger, env |
 | **private function** | Function only callable via direct Lambda invoke or `ctx.boa.functions.invoke()` | No API Gateway route; returns 404 if called via HTTP |
+| **scheduled function** | A BOA function with a `schedule` field that runs on a time-based trigger | Must be private. Uses EventBridge Scheduler. |
+| **EventBridge Scheduler** | AWS service that triggers scheduled function invocations | One schedule per function, IAM-scoped to FunctionsLambda |
+| **schedule expression** | A `cron(...)`, `rate(...)`, or `at(...)` string defining invocation cadence | Validated at discovery; full field validation at deploy time |
 
 ## Technical (internal docs only)
 

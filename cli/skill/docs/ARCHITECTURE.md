@@ -341,4 +341,5 @@ const tasks = await pool.query(
 | API | REST API Gateway + WAF | HTTP API, AppSync | HTTPS by default, WAF rate limiting, request validation, usage plans |
 | Storage | S3 + presigned URLs | Public buckets, EFS | Secure by default, no server-side proxy needed, unlimited scale |
 | Compute (Custom) | Lambda (FunctionsLambda) | Per-function Lambdas, ECS, Fargate | Shared Lambda for user functions, single log group, no CloudFormation per function |
+| Scheduling | EventBridge Scheduler | CloudWatch Events, cron on EC2 | One schedule per function, IAM-scoped to FunctionsLambda, managed via nested stack |
 | IaC | CloudFormation | CDK, Terraform | The `boa` CLI wraps CloudFormation so one command deploys, updates, and tears down the stack |

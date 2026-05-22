@@ -12,6 +12,7 @@ The BOA skill teaches your agent to build serverless backends on AWS.
 | Compute    | Lambda (Node.js 20)      |
 | Compute (Custom) | FunctionsLambda (shared) |
 | API        | API Gateway REST + WAF (default) |
+| Scheduling | EventBridge Scheduler    |
 | Storage    | Amazon S3                |
 | Hosting    | AWS Amplify              |
 | IaC        | CloudFormation           |

@@ -42,6 +42,35 @@ Every pitfall below was observed in real AI agent builds. Each one cost hours to
 | 19 | Public S3 bucket — always use presigned URLs | CRITICAL | [STORAGE-PATTERNS.md](STORAGE-PATTERNS.md) |
 | 20 | Presigned URL expiration too short for large files | LOW | [STORAGE-PATTERNS.md](STORAGE-PATTERNS.md) |
 
+## Scheduled Functions
+
+| # | Pitfall | Severity | Details In |
+|---|---------|----------|-----------|
+| S1 | Schedule on a public function (rejected at discovery) | HIGH | [FUNCTIONS.md](FUNCTIONS.md) |
+| S2 | Invalid timezone abbreviation (`PST`, `EST`) instead of IANA name (`America/Los_Angeles`) | MEDIUM | [FUNCTIONS.md](FUNCTIONS.md) |
+| S3 | EventBridge expression validation fails at deploy time (malformed cron fields) | MEDIUM | [FUNCTIONS.md](FUNCTIONS.md) |
+| S4 | Setting `_scheduledAt` in `scheduleInput` (runtime overwrites it) | LOW | [FUNCTIONS.md](FUNCTIONS.md) |
+
+**Schedule on public function:** A function with `schedule`
+must have `visibility: "private"`. Discovery rejects the
+combination before any AWS API call. Fix: set
+`"visibility": "private"` in `boa.json`.
+
+**Invalid timezone:** Use full IANA timezone names
+(`America/New_York`, `Europe/London`, `UTC`). Abbreviated forms
+like `PST` or `EST` are ambiguous and rejected.
+
+**Expression validation at deploy:** The CLI validates the
+overall shape (`cron(...)`, `rate(...)`, `at(...)`) but
+EventBridge validates the field values. If deploy fails with a
+schedule expression error, check the cron fields against the
+EventBridge Scheduler documentation.
+
+**`_scheduledAt` collision:** If `scheduleInput` contains a
+`_scheduledAt` key, the runtime overwrites it with the actual
+trigger timestamp. Do not rely on user-provided values in that
+field.
+
 ## Failed to Fetch / Mixed Content on ALB
 
 The default API Gateway REST traffic layer always serves over HTTPS.

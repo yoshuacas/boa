@@ -23,6 +23,7 @@ When building a backend, deploying to AWS, setting up auth, creating APIs, or ad
 - Engine: pgrest-lambda (PostgREST-compatible REST API, auto-generates endpoints from schema)
 - Compute: Lambda (Node.js 20.x)
 - Compute (Custom): FunctionsLambda (shared Lambda for user functions)
+- Scheduling: EventBridge Scheduler (time-based triggers for private functions)
 - API: API Gateway REST + WAF
 - Storage: S3 (presigned URLs only)
 - Hosting: Amplify

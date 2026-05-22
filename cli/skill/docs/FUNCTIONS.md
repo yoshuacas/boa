@@ -218,6 +218,138 @@ Status codes:
 | `boa functions logs <name> [--tail]` | Tails the log group filtered to the named function |
 | `boa functions remove <name>` | Deletes the directory, prints reminder to redeploy |
 
+## Scheduled Functions
+
+A scheduled function runs on a time-based trigger instead of
+responding to HTTP requests. Add a `schedule` field to
+`boa.json` and deploy. EventBridge Scheduler invokes the
+function on the specified cadence.
+
+### Schema
+
+```json
+{
+  "visibility": "private",
+  "schedule": "cron(0 9 ? * MON-FRI *)",
+  "scheduleTimezone": "America/Los_Angeles",
+  "scheduleInput": { "action": "digest" }
+}
+```
+
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `schedule` | string | unset | EventBridge Scheduler expression. Unset means no schedule. |
+| `scheduleTimezone` | string | `"UTC"` | IANA timezone (e.g. `"America/Los_Angeles"`). Abbreviated forms like `PST` are rejected. |
+| `scheduleInput` | object | `{}` | Static JSON delivered as `req.body` on each invocation. |
+
+**Invariants:**
+
+- `schedule` requires `visibility: "private"`. A scheduled
+  function cannot be public.
+- `scheduleTimezone` and `scheduleInput` are ignored when
+  `schedule` is not set.
+- If `scheduleInput` contains a `_scheduledAt` key, the
+  runtime overwrites it (BOA's value is authoritative).
+
+### Expression Syntax
+
+| Form | Example | Meaning |
+|------|---------|---------|
+| `cron(...)` | `cron(0 9 ? * MON-FRI *)` | Six-field EventBridge cron |
+| `rate(...)` | `rate(5 minutes)` | Fixed interval (minute/minutes, hour/hours, day/days) |
+| `at(...)` | `at(2026-06-01T09:00:00)` | One-time invocation |
+
+The expression validator rejects anything that does not match
+one of these three patterns. EventBridge validates the full
+cron fields at deploy time. Rate units must be one of:
+`minute`, `minutes`, `hour`, `hours`, `day`, `days`.
+
+### Handler Experience
+
+A scheduled function receives the same `(req, ctx)` interface:
+
+```javascript
+export default async function handler(req, ctx) {
+  // ctx.role === 'service_role'
+  // ctx.userId === ''
+  // ctx.jwt === ''
+  // req.body === scheduleInput (or {})
+  // req.body._scheduledAt === ISO timestamp of trigger
+  // req.headers === {}
+  // req.method === 'POST'
+
+  const adminPool = await ctx.boa.db();
+  await adminPool.query(
+    'INSERT INTO digest_log (sent_at) VALUES ($1)',
+    [req.body._scheduledAt],
+  );
+  return { status: 200, body: { sent: true } };
+}
+```
+
+The handler cannot distinguish a schedule invocation from a
+manual direct invoke with the service key. If it needs to, it
+reads `req.body._scheduledAt` (present only for schedule
+invocations).
+
+### Example: Weekday Digest
+
+```
+functions/weekday-digest/
+├── index.mjs
+└── boa.json
+```
+
+`boa.json`:
+
+```json
+{
+  "visibility": "private",
+  "schedule": "cron(0 9 ? * MON-FRI *)",
+  "scheduleTimezone": "America/Los_Angeles",
+  "scheduleInput": { "action": "digest" },
+  "secrets": ["SES_SENDER_ARN"]
+}
+```
+
+`index.mjs`:
+
+```javascript
+export default async function handler(req, ctx) {
+  const adminPool = await ctx.boa.db();
+  const { rows } = await adminPool.query(
+    `SELECT * FROM activity_log
+     WHERE created_at > NOW() - INTERVAL '1 day'`,
+  );
+
+  // Send digest via SES (implementation omitted)
+  ctx.logger.info('digest sent', {
+    items: rows.length,
+    scheduledAt: req.body._scheduledAt,
+  });
+
+  return { status: 200, body: { items: rows.length } };
+}
+```
+
+### CLI Output
+
+`boa functions list` shows a schedule column for scheduled
+functions:
+
+```
+Functions:
+
+  hello           public    deployed
+  weekday-digest  private   deployed   cron(0 9 ? * MON-FRI *)
+  health-check    private   deployed   rate(5 minutes)
+
+Run 'boa deploy' to sync local changes.
+```
+
+`boa verify` detects schedule drift between local configuration
+and the deployed EventBridge schedules.
+
 ## Troubleshooting
 
 **"Function not found" on a function I just created:**

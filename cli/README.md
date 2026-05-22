@@ -81,6 +81,26 @@ Removing function 'hello'...
   Run 'boa deploy' to update the deployed stack.
 ```
 
+### Scheduled Functions
+
+Add a `schedule` field to a function's `boa.json` to run it on
+a time-based trigger. Scheduled functions must be private.
+
+```json
+{
+  "visibility": "private",
+  "schedule": "cron(0 9 ? * MON-FRI *)",
+  "scheduleTimezone": "America/Los_Angeles"
+}
+```
+
+Accepted expressions: `cron(...)`, `rate(...)`, `at(...)`.
+On `boa deploy`, BOA generates an EventBridge Scheduler
+schedule that invokes the function on the specified cadence.
+The schedule column appears in `boa functions list` output.
+`boa verify` detects drift between local and deployed
+schedules.
+
 ## Configuration
 
 BOA stores project configuration in `.boa/config.json` after

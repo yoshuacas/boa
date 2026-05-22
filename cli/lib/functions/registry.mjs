@@ -14,6 +14,7 @@ export function buildRegistry(descriptors) {
       visibility: desc.visibility,
       timeout: desc.timeout,
       memory: desc.memory,
+      ...(desc.schedule && { schedule: desc.schedule, scheduleTimezone: desc.scheduleTimezone }),
     };
   }
 

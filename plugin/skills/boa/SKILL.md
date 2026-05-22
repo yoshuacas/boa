@@ -539,6 +539,27 @@ Call it from another function:
 await ctx.boa.functions.invoke('cleanup-orphans', {});
 ```
 
+### Scheduled Functions
+
+Add `schedule` to `boa.json` to run a function on a timer.
+Scheduled functions must be `"visibility": "private"`.
+
+```json
+{
+  "visibility": "private",
+  "schedule": "cron(0 9 ? * MON-FRI *)",
+  "scheduleTimezone": "America/Los_Angeles",
+  "scheduleInput": { "action": "digest" }
+}
+```
+
+Expressions: `cron(...)`, `rate(...)`, or `at(...)`. The
+handler receives `req.body._scheduledAt` and runs as
+`ctx.role = 'service_role'`. No HTTP route is created.
+
+For full reference, see
+[FUNCTIONS.md](../../docs/FUNCTIONS.md#scheduled-functions).
+
 ### Verification checklist
 
 After adding a function, before declaring it done:

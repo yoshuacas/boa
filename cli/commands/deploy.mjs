@@ -153,7 +153,10 @@ export default async function deploy(_args, opts = {}) {
       title: 'Preparing REST API, authentication, and authorization runtime',
       run: async (_ctx, t) => {
         t.update('bundling the serverless runtime and uploading it to S3…');
-        const { lambdaKey, functionsKey, accountId } = await deployLib.packageArtifacts({
+        const {
+          lambdaKey, functionsKey, schedulesTemplateUrl,
+          accountId, functionsCount, scheduledCount,
+        } = await deployLib.packageArtifacts({
           projectDir: process.cwd(),
           templatePath,
           region,
@@ -161,7 +164,10 @@ export default async function deploy(_args, opts = {}) {
         });
         state.lambdaKey = lambdaKey;
         state.functionsKey = functionsKey;
+        state.schedulesTemplateUrl = schedulesTemplateUrl;
         state.accountId = accountId;
+        state.functionsCount = functionsCount;
+        state.scheduledCount = scheduledCount;
         state.templateUrl = deployLib.uploadTemplate({
           templatePath,
           bucket: deployLib.artifactsBucketName(accountId, region),
@@ -180,6 +186,9 @@ export default async function deploy(_args, opts = {}) {
         };
         if (state.functionsKey) {
           parameters.FunctionsLambdaS3Key = state.functionsKey;
+        }
+        if (state.schedulesTemplateUrl) {
+          parameters.FunctionsSchedulesTemplateUrl = state.schedulesTemplateUrl;
         }
         if (Array.isArray(cfg.allowedOrigins) && cfg.allowedOrigins.length > 0) {
           parameters.AllowedOrigins = cfg.allowedOrigins.join(',');
@@ -301,7 +310,7 @@ export default async function deploy(_args, opts = {}) {
   }
 
   const c = state.updatedConfig;
-  summary('Deployment complete', [
+  const summaryRows = [
     ['API URL', c.apiUrl],
     ['Stack', c.stackName],
     ['Region', c.region],
@@ -309,7 +318,15 @@ export default async function deploy(_args, opts = {}) {
     ['Engine', `pgrest-lambda ${c.pgrestLambdaVersion}`],
     ['Storage', c.bucketName],
     ['Database', c.dsqlEndpoint],
-  ]);
+  ];
+  if (state.functionsCount > 0) {
+    let fnLabel = `${state.functionsCount} deployed`;
+    if (state.scheduledCount > 0) {
+      fnLabel += ` (${state.scheduledCount} scheduled)`;
+    }
+    summaryRows.push(['Functions', fnLabel]);
+  }
+  summary('Deployment complete', summaryRows);
   blank();
   console.log(`  ${sym.arrow} Next: add tables in ${color.cyan('migrations/')} and policies in ${color.cyan('policies/')}, then run ${color.bold('boa deploy')}.`);
 }

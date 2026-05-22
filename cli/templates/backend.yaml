@@ -18,6 +18,10 @@ Parameters:
     Type: String
     Description: S3 key of the packaged Functions Lambda zip
     Default: ''
+  FunctionsSchedulesTemplateUrl:
+    Type: String
+    Default: ''
+    Description: S3 URL for the schedules nested stack template
   AllowedOrigins:
     Type: CommaDelimitedList
     Description: >
@@ -27,6 +31,8 @@ Parameters:
 
 Conditions:
   HasAllowedOrigins: !Not [!Equals [!Join ['', !Ref AllowedOrigins], '']]
+  HasSchedules:
+    !Not [!Equals [!Ref FunctionsSchedulesTemplateUrl, '']]
 
 Resources:
   # -------------------------------------------------------
@@ -305,6 +311,40 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/*'
+
+  # -------------------------------------------------------
+  # Functions Schedules — EventBridge Scheduler resources
+  # -------------------------------------------------------
+  FunctionsScheduleRole:
+    Type: AWS::IAM::Role
+    Condition: HasSchedules
+    Properties:
+      RoleName: !Sub '${ProjectName}-functions-schedule'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeFunctionsLambda
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt FunctionsLambda.Arn
+
+  FunctionsSchedulesStack:
+    Type: AWS::CloudFormation::Stack
+    Condition: HasSchedules
+    Properties:
+      TemplateURL: !Ref FunctionsSchedulesTemplateUrl
+      Parameters:
+        FunctionsLambdaArn: !GetAtt FunctionsLambda.Arn
+        FunctionsScheduleRoleArn: !GetAtt FunctionsScheduleRole.Arn
+        ProjectName: !Ref ProjectName
 
   # Deployment must depend on every Method the stage exposes so that
   # CloudFormation does not race the stage past a partial API.

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { validateScheduleExpression, validateTimezone } from './schedule.mjs';
 
 const NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 const RESERVED_NAMES = ['v1', 'health', '_internal'];
@@ -53,6 +54,10 @@ export async function discover(functionsDir, opts = {}) {
     const env = config.env || {};
     const secrets = config.secrets || [];
 
+    const schedule = config.schedule || null;
+    const scheduleTimezone = config.scheduleTimezone || 'UTC';
+    const scheduleInput = config.scheduleInput || {};
+
     if (timeout < 1 || timeout > 30) {
       throw new Error(
         `Function '${name}': timeout must be between 1 and 30 seconds, got ${timeout}.`,
@@ -63,6 +68,32 @@ export async function discover(functionsDir, opts = {}) {
       throw new Error(
         `Function '${name}': memory must be between 128 and 1024 MB, got ${memory}.`,
       );
+    }
+
+    if (schedule) {
+      if (visibility !== 'private') {
+        throw new Error(
+          `Scheduled function '${name}' must be private.\n` +
+          `  Functions with a schedule cannot have visibility: "public".\n` +
+          `  Set "visibility": "private" in functions/${name}/boa.json.`,
+        );
+      }
+      const exprResult = validateScheduleExpression(schedule);
+      if (!exprResult.valid) {
+        throw new Error(
+          `Invalid schedule expression '${schedule}'.\n` +
+          `  ${exprResult.error}`,
+        );
+      }
+      if (scheduleTimezone !== 'UTC') {
+        const tzResult = validateTimezone(scheduleTimezone);
+        if (!tzResult.valid) {
+          throw new Error(
+            `Invalid scheduleTimezone '${scheduleTimezone}'.\n` +
+            `  ${tzResult.error}`,
+          );
+        }
+      }
     }
 
     if (opts.validateSecrets && secrets.length > 0) {
@@ -95,6 +126,9 @@ export async function discover(functionsDir, opts = {}) {
       env,
       secrets,
       path: fnDir,
+      schedule,
+      scheduleTimezone,
+      scheduleInput,
     });
   }
 

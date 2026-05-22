@@ -14,26 +14,31 @@ export async function listFunctions({ deployedRegistry, localDescriptors, print 
     ...localDescriptors.map((d) => d.name),
   ]);
 
-  let diverged = false;
-
-  for (const name of [...allNames].sort()) {
+  const functions = [...allNames].sort().map((name) => {
     const deployed = deployedRegistry[name];
     const local = localDescriptors.find((d) => d.name === name);
+    const visibility = local?.visibility ?? deployed?.visibility ?? 'public';
+    const schedule = local?.schedule || deployed?.schedule || '';
 
-    let visibility = local?.visibility ?? deployed?.visibility ?? 'public';
     let status;
-
     if (deployed && local) {
       status = 'deployed';
     } else if (deployed && !local) {
       status = 'deployed only';
-      diverged = true;
     } else {
       status = 'local only';
-      diverged = true;
     }
 
-    print(`  ${name.padEnd(16)}${visibility.padEnd(10)}${status}`);
+    return { name, visibility, status, schedule };
+  });
+
+  const hasSchedules = functions.some((f) => f.schedule);
+  let diverged = false;
+
+  for (const fn of functions) {
+    if (fn.status !== 'deployed') diverged = true;
+    const line = `  ${fn.name.padEnd(16)}${fn.visibility.padEnd(10)}${fn.status.padEnd(14)}${hasSchedules ? fn.schedule : ''}`;
+    print(line.trimEnd());
   }
 
   if (diverged) {

@@ -1,6 +1,6 @@
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyFunctions } from '../commands/verify.mjs';
+import { verifyFunctions, verifySchedules } from '../commands/verify.mjs';
 
 describe('verify functions checks', () => {
   it('passes when local matches deployed registry', async () => {
@@ -158,5 +158,84 @@ describe('verify functions checks', () => {
       result.issues.some((i) => i.includes('hello') && i.includes('unreachable')),
       `should report unreachable function, got: ${result.issues.join('; ')}`
     );
+  });
+});
+
+describe('verify schedule drift', () => {
+  it('reports drift when local schedule is not deployed', async () => {
+    const localDescriptors = [
+      { name: 'daily-cleanup', visibility: 'private', schedule: 'cron(0 9 * * ? *)' },
+    ];
+
+    const result = await verifySchedules({
+      localDescriptors,
+      projectName: 'my-app',
+      getSchedule: async () => { throw new Error('ResourceNotFoundException'); },
+    });
+
+    assert.ok(!result.passed);
+    assert.ok(
+      result.issues.some((i) => i.includes('daily-cleanup') && i.includes('not deployed')),
+      `should report schedule not deployed, got: ${result.issues.join('; ')}`,
+    );
+  });
+
+  it('reports drift when deployed schedule expression mismatches local', async () => {
+    const localDescriptors = [
+      { name: 'daily-cleanup', visibility: 'private', schedule: 'cron(0 9 * * ? *)' },
+    ];
+
+    const result = await verifySchedules({
+      localDescriptors,
+      projectName: 'my-app',
+      getSchedule: async () => ({ ScheduleExpression: 'cron(0 8 * * ? *)' }),
+    });
+
+    assert.ok(!result.passed);
+    assert.ok(
+      result.issues.some((i) =>
+        i.includes('daily-cleanup')
+        && i.includes('cron(0 9 * * ? *)')
+        && i.includes('cron(0 8 * * ? *)'),
+      ),
+      `should report expression mismatch, got: ${result.issues.join('; ')}`,
+    );
+  });
+
+  it('passes when all local schedules match deployed', async () => {
+    const localDescriptors = [
+      { name: 'daily-cleanup', visibility: 'private', schedule: 'cron(0 9 * * ? *)' },
+      { name: 'health-check', visibility: 'private', schedule: 'rate(5 minutes)' },
+    ];
+
+    const result = await verifySchedules({
+      localDescriptors,
+      projectName: 'my-app',
+      getSchedule: async (name) => {
+        const schedules = {
+          'my-app-daily-cleanup': { ScheduleExpression: 'cron(0 9 * * ? *)' },
+          'my-app-health-check': { ScheduleExpression: 'rate(5 minutes)' },
+        };
+        return schedules[name];
+      },
+    });
+
+    assert.ok(result.passed, 'should pass when schedules match');
+    assert.equal(result.issues.length, 0);
+  });
+
+  it('passes when no functions have schedules', async () => {
+    const localDescriptors = [
+      { name: 'hello', visibility: 'public' },
+    ];
+
+    const result = await verifySchedules({
+      localDescriptors,
+      projectName: 'my-app',
+      getSchedule: async () => { throw new Error('ResourceNotFoundException'); },
+    });
+
+    assert.ok(result.passed, 'should pass with no scheduled functions');
+    assert.equal(result.issues.length, 0);
   });
 });

@@ -69,6 +69,11 @@ export async function handler(event, deps) {
     body: parseBody(event),
   };
 
+  if (event._boaInternal && event._boaInternal.scheduledAt) {
+    req.body = typeof req.body === 'object' ? req.body : {};
+    req.body._scheduledAt = event._boaInternal.scheduledAt;
+  }
+
   const ctx = buildCtx(event, {
     jwtSecret: ctxOpts.jwtSecret || process.env.JWT_SECRET || '',
     anonKey: ctxOpts.anonKey || process.env.ANON_KEY || '',
