@@ -185,9 +185,12 @@ const TERMINAL_FAILURE = new Set([
 // the deploy reports "Database" instead of "DsqlCluster". Resources
 // not in the map are plumbing (IAM roles, permissions, subnets) and
 // are hidden from the progress UI entirely.
-const CONCEPT_OF = {
+export const CONCEPT_OF = {
   // Base template
   DsqlCluster: 'Database',
+  DbInstance: 'Database',
+  DbSubnetGroup: 'Database',
+  DbSecurityGroup: 'Database',
   StorageBucket: 'File storage',
   ApiFunctionRole: 'API',
   ApiFunction: 'API',

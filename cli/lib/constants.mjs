@@ -1,5 +1,6 @@
 export const REPO_URL = 'https://github.com/yoshuacas/boa';
 
+// DSQL-only: RDS has no region restriction
 export const DSQL_REGIONS = ['us-east-1', 'us-east-2'];
 
 export const TOOLS = [

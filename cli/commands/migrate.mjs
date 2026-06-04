@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import {
   readFileSync, existsSync, readdirSync,
 } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join } from 'node:path';
 import * as aws from '../lib/aws.mjs';
 import * as config from '../lib/config.mjs';
+import { getDbConnection, psqlConnString } from '../lib/database.mjs';
 import { runTasks, color } from '../lib/ui.mjs';
 
 export function sha256(filePath) {
@@ -16,14 +17,7 @@ export default async function migrate(args) {
   const dryRun = args.includes('--dry-run');
 
   const cfg = config.requireConfig();
-  const { dsqlEndpoint, region } = cfg;
-
-  if (!dsqlEndpoint || dsqlEndpoint === 'null') {
-    console.error(
-      'Error: dsqlEndpoint not found in .boa/config.json'
-    );
-    process.exit(1);
-  }
+  const { region } = cfg;
 
   const migrationsDir = join(process.cwd(), 'migrations');
   if (!existsSync(migrationsDir)) {
@@ -40,9 +34,9 @@ export default async function migrate(args) {
     return;
   }
 
-  const token = aws.dsqlGenerateAuthToken(dsqlEndpoint, region);
-  const connstr = `host=${dsqlEndpoint} port=5432 dbname=postgres user=admin sslmode=require`;
-  const psqlEnv = { ...process.env, PGPASSWORD: token };
+  const conn = getDbConnection(cfg, region);
+  const connstr = psqlConnString(conn);
+  const psqlEnv = { ...process.env, PGPASSWORD: conn.password };
 
   // Build the plan up front so each migration becomes its own task,
   // decide-once-and-render instead of narrating row-by-row.

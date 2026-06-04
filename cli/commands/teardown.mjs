@@ -5,6 +5,7 @@ import * as aws from '../lib/aws.mjs';
 import { shellEscape } from '../lib/aws.mjs';
 import * as deployLib from '../lib/deploy.mjs';
 import * as config from '../lib/config.mjs';
+import { getDatabaseType } from '../lib/database.mjs';
 import { ok, fail } from '../lib/output.mjs';
 
 async function confirm(prompt) {
@@ -18,6 +19,25 @@ async function confirm(prompt) {
       resolve(answer);
     });
   });
+}
+
+export function buildDisableDeletionProtectionCmd(cfg) {
+  const dbType = getDatabaseType(cfg);
+  if (dbType === 'rds') {
+    const instanceId = `${cfg.stackName}-db`;
+    return `aws rds modify-db-instance --db-instance-identifier ${shellEscape(instanceId)} --no-deletion-protection --apply-immediately --region ${shellEscape(cfg.region)}`;
+  }
+  const dsqlEndpoint = cfg.dsqlEndpoint;
+  const dsqlClusterId = dsqlEndpoint.split('.')[0];
+  return `aws dsql update-cluster --identifier ${shellEscape(dsqlClusterId)} --no-deletion-protection-enabled --region ${shellEscape(cfg.region)}`;
+}
+
+export function getTeardownWarningText(cfg) {
+  const dbType = getDatabaseType(cfg);
+  if (dbType === 'rds') {
+    return '    • All database tables and data (RDS for PostgreSQL)';
+  }
+  return '    • All database tables and data (Aurora DSQL)';
 }
 
 export default async function teardown(_args) {

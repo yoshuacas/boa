@@ -41,9 +41,6 @@ export function buildDeployConfig(cfg, outputs, extensions) {
   );
   const restApiId = getOutputValue(outputs, 'RestApiId');
   const bucketName = getOutputValue(outputs, 'BucketName');
-  const dsqlEndpoint = getOutputValue(
-    outputs, 'DsqlEndpoint'
-  );
 
   const filtered = extensions.filter(
     e => e !== 'api-gateway'
@@ -62,10 +59,23 @@ export function buildDeployConfig(cfg, outputs, extensions) {
     authProvider: cfg.authProvider || 'better-auth',
     pgrestLambdaVersion: getPinnedPgrestLambdaVersion(),
     bucketName,
-    dsqlEndpoint,
     deployedAt: new Date().toISOString(),
     extensions: filtered,
   };
+
+  if (cfg.database?.type === 'rds') {
+    const dbHost = getOutputValue(outputs, 'DbEndpoint');
+    const dbPort = getOutputValue(outputs, 'DbPort');
+    result.database = {
+      type: 'rds',
+      host: dbHost,
+      port: parseInt(dbPort, 10),
+      name: 'postgres',
+      user: 'boa_admin',
+    };
+  } else {
+    result.dsqlEndpoint = getOutputValue(outputs, 'DsqlEndpoint');
+  }
 
   if (Array.isArray(cfg.allowedOrigins) && cfg.allowedOrigins.length > 0) {
     result.allowedOrigins = cfg.allowedOrigins;
@@ -128,9 +138,10 @@ export default async function deploy(_args, opts = {}) {
 
   // Legacy ALB detection — MUST happen before resolveTemplate().
   const extensions = cfg.extensions || [];
+  const databaseType = cfg.database?.type || 'dsql';
   if (cfg.alb && !extensions.includes('alb')) {
     warn('Adding alb to extensions for explicit tracking.');
-    const merged = mergeTemplate(['alb']);
+    const merged = mergeTemplate(['alb'], databaseType);
     mkdirSync(join(process.cwd(), '.boa'), { recursive: true });
     writeFileSync(
       join(process.cwd(), '.boa', 'template.yaml'), merged
@@ -138,7 +149,8 @@ export default async function deploy(_args, opts = {}) {
     extensions.push('alb');
   }
 
-  const templatePath = resolveTemplate(process.cwd());
+  const projectDir = process.cwd();
+  const templatePath = resolveTemplate(projectDir, databaseType);
 
   // Shared state across tasks. Using a single object so each task
   // can hand the next what it produced (lambdaKey, outputs, ...).
@@ -276,8 +288,7 @@ export default async function deploy(_args, opts = {}) {
       skip: () => (cfg.authProvider || 'better-auth') !== 'better-auth'
         ? 'auth provider is not better-auth' : false,
       run: () => {
-        const dsqlEndpoint = getOutputValue(state.outputs, 'DsqlEndpoint');
-        bootstrapBetterAuthSchema(dsqlEndpoint, region);
+        bootstrapBetterAuthSchema(cfg, region);
       },
     },
     {
@@ -310,6 +321,9 @@ export default async function deploy(_args, opts = {}) {
   }
 
   const c = state.updatedConfig;
+  const dbDisplay = c.database?.type === 'rds'
+    ? c.database.host
+    : c.dsqlEndpoint;
   const summaryRows = [
     ['API URL', c.apiUrl],
     ['Stack', c.stackName],
@@ -317,7 +331,7 @@ export default async function deploy(_args, opts = {}) {
     ['Auth', c.authProvider],
     ['Engine', `pgrest-lambda ${c.pgrestLambdaVersion}`],
     ['Storage', c.bucketName],
-    ['Database', c.dsqlEndpoint],
+    ['Database', dbDisplay],
   ];
   if (state.functionsCount > 0) {
     let fnLabel = `${state.functionsCount} deployed`;

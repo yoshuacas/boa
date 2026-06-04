@@ -1,26 +1,27 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as aws from './aws.mjs';
+import { getDbConnection, psqlConnString } from './database.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const AUTH_SCHEMA_SQL = join(
   __dirname, '..', 'templates', 'auth', '001_better_auth_dsql.sql'
 );
 
-export function bootstrapBetterAuthSchema(dsqlEndpoint, region) {
-  const token = aws.dsqlGenerateAuthToken(dsqlEndpoint, region);
-  const connstr = `host=${dsqlEndpoint} port=5432 dbname=postgres user=admin sslmode=require`;
-  const psqlEnv = { ...process.env, PGPASSWORD: token };
+export function bootstrapBetterAuthSchema(cfg, region) {
+  const conn = getDbConnection(cfg, region);
+  const connstr = psqlConnString(conn);
+  const psqlEnv = { ...process.env, PGPASSWORD: conn.password };
 
   aws.exec(`psql "${connstr}" -q -v ON_ERROR_STOP=1 -f "${AUTH_SCHEMA_SQL}"`, {
     env: psqlEnv,
   });
 }
 
-export function hasBetterAuthSchema(dsqlEndpoint, region) {
-  const token = aws.dsqlGenerateAuthToken(dsqlEndpoint, region);
-  const connstr = `host=${dsqlEndpoint} port=5432 dbname=postgres user=admin sslmode=require`;
-  const psqlEnv = { ...process.env, PGPASSWORD: token };
+export function hasBetterAuthSchema(cfg, region) {
+  const conn = getDbConnection(cfg, region);
+  const connstr = psqlConnString(conn);
+  const psqlEnv = { ...process.env, PGPASSWORD: conn.password };
   const requiredTables = ['user', 'session', 'account', 'verification', 'jwks'];
   const list = requiredTables.map((t) => `'${t}'`).join(',');
   const output = aws.exec(

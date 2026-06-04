@@ -18,19 +18,47 @@ import {
 } from '../lib/lambda-deps.mjs';
 import { copySkill } from '../lib/skill.mjs';
 import { bootstrapBetterAuthSchema } from '../lib/auth-schema.mjs';
+import { resolveTemplate } from '../lib/extensions.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const templatesDir = join(__dirname, '..', 'templates');
-const TEMPLATE_PATH = process.env.BOA_TEMPLATE_OVERRIDE
-  || join(templatesDir, 'backend.yaml');
 
 export function validateStackName(name) {
   if (name.length === 1) return /^[a-z0-9]$/.test(name);
   return /^[a-z][a-z0-9-]*[a-z0-9]$/.test(name);
 }
 
-export function validateRegion(region) {
+export function validateRegion(region, databaseType = 'dsql') {
+  if (databaseType === 'rds') return true;
   return DSQL_REGIONS.includes(region);
+}
+
+export function validateVpcDiscovery(vpcId, region) {
+  if (!vpcId) {
+    throw new Error(
+      `No default VPC found in ${region}.\n`
+        + `  RDS requires a default VPC with public subnets.\n`
+        + `  Create one with: aws ec2 create-default-vpc --region ${region}`
+    );
+  }
+}
+
+export function validateVpcSubnets(subnets) {
+  const azs = new Set(subnets.map(s => s.Az));
+  if (azs.size < 2) {
+    throw new Error(
+      'Default VPC has subnets in only 1 availability zone.\n'
+        + '  RDS requires subnets in at least 2 AZs for the DB subnet group.'
+    );
+  }
+  return subnets.map(s => s.SubnetId).join(',');
+}
+
+export function generateRdsPassword() {
+  return randomBytes(24)
+    .toString('base64')
+    .replace(/[+/=@"'\s]/g, '')
+    .slice(0, 30);
 }
 
 function extractVersion(output) {
@@ -38,20 +66,29 @@ function extractVersion(output) {
   return match ? match[1] : 'installed';
 }
 
-function parseArgs(args) {
+export function parseArgs(args) {
   let name = null;
   let region = null;
+  let databaseType = 'dsql';
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--region' && i + 1 < args.length) {
       region = args[i + 1];
       i++;
+    } else if (args[i] === '--database' || args[i] === '--db') {
+      databaseType = args[++i];
+      const valid = ['dsql', 'rds'];
+      if (!valid.includes(databaseType)) {
+        throw new Error(
+          `Invalid database type '${databaseType}'.\n  --database accepts 'dsql' or 'rds'.`
+        );
+      }
     } else if (!args[i].startsWith('--') && name === null) {
       name = args[i];
     }
   }
 
-  return { name, region };
+  return { name, region, databaseType };
 }
 
 export function generateClaudeMd(stackName, cfg) {
@@ -130,17 +167,38 @@ These come from hundreds of real AI-built backends. Every rule prevents a real f
 3. **Reserved env vars**: Never set \`AWS_REGION\` as Lambda env var — use \`REGION_NAME\`
 4. **S3 security**: Never make buckets public — always use presigned URLs
 5. **Amplify redirects**: Never use \`/<*>\` as SPA redirect — use regex excluding static assets
-6. **DSQL auth**: Always use IAM authentication tokens — never hardcode credentials
-7. **Access policies required with tables**: When creating tables, always write access policies too — tables without policies return 403 on all requests
-8. **Never tear down to fix a problem**: Diagnose and fix the specific issue. \`boa teardown\` destroys the database, user accounts, and uploaded files — all irreplaceable.
-9. **Deletion protection on stateful resources**: DSQL cluster and S3 bucket have \`DeletionPolicy: Retain\`. Never disable these protections.
-10. **Extensions are optional**: The default backend works without any extensions.
+${cfg.database?.type === 'rds' ? `6. **Foreign keys, SERIAL, triggers, and stored procedures are supported**
+7. **Database is RDS for PostgreSQL (not Aurora DSQL)**
+8. **Connection: host/port/user/password (not IAM token)**
+9. **Password stored in SSM at /${stackName}/db-master-password**` : `6. **DSQL auth**: Always use IAM authentication tokens — never hardcode credentials
+7. **No foreign keys (REFERENCES)** — DSQL doesn't support them
+8. **No SERIAL** — use generated columns or application UUIDs
+9. **No triggers or stored procedures**`}
+10. **Access policies required with tables**: When creating tables, always write access policies too — tables without policies return 403 on all requests
+11. **Never tear down to fix a problem**: Diagnose and fix the specific issue. \`boa teardown\` destroys the database, user accounts, and uploaded files — all irreplaceable.
+12. **Extensions are optional**: The default backend works without any extensions.
 
 ## Adding Tables and Policies
 
 ### Write migrations in \`migrations/\`
 
-**DSQL constraints:**
+${cfg.database?.type === 'rds' ? `**Full PostgreSQL features available:**
+- Foreign keys (\`REFERENCES\`) — use them freely
+- \`SERIAL\` / \`BIGSERIAL\` — auto-increment IDs
+- Triggers, stored procedures, and functions
+- Standard \`CREATE INDEX\` (synchronous)
+- Name foreign key columns with \`_id\` suffix for automatic resource embedding
+
+\`\`\`sql
+-- migrations/001_create_todos.sql
+CREATE TABLE IF NOT EXISTS todos (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL,
+  completed BOOLEAN DEFAULT FALSE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+\`\`\`` : `**DSQL constraints:**
 - No \`REFERENCES\` (foreign keys) — document relationships in comments
 - No \`SERIAL\` / \`BIGSERIAL\` — use \`TEXT DEFAULT gen_random_uuid()::text\`
 - \`CREATE INDEX ASYNC\` — DSQL requires ASYNC for all index creation
@@ -156,7 +214,7 @@ CREATE TABLE IF NOT EXISTS todos (
   completed BOOLEAN DEFAULT FALSE,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
-\`\`\`
+\`\`\``}
 
 ### Write access policies in \`policies/\`
 
@@ -246,7 +304,7 @@ Backend configuration is in \`.boa/config.json\`:
 - **authProvider**: ${cfg.authProvider}
 - **pgrestLambdaVersion**: ${cfg.pgrestLambdaVersion}
 - **bucketName**: ${cfg.bucketName}
-- **dsqlEndpoint**: ${cfg.dsqlEndpoint}
+${cfg.database?.type === 'rds' ? `- **database**: ${cfg.database.host}:${cfg.database.port} (RDS for PostgreSQL)` : `- **dsqlEndpoint**: ${cfg.dsqlEndpoint}`}
 - **region**: ${cfg.region}
 
 ## Repository
@@ -277,6 +335,7 @@ export default async function init(args) {
   const parsed = parseArgs(args);
   let name = parsed.name || basename(process.cwd());
   const regionFlag = parsed.region;
+  const databaseType = parsed.databaseType;
 
   // 1. Check prerequisites
   console.log('Checking prerequisites...');
@@ -324,13 +383,16 @@ export default async function init(args) {
     }
   }
 
-  if (!validateRegion(region)) {
+  if (!validateRegion(region, databaseType)) {
     console.error(
       `Error: Aurora DSQL requires us-east-1 or us-east-2. Got: ${region}`
     );
     process.exit(1);
   }
   ok(`Region: ${region}`);
+  if (databaseType === 'rds') {
+    console.log('  Database: RDS for PostgreSQL');
+  }
   console.log('');
 
   // 4. Validate stack name
@@ -358,6 +420,28 @@ export default async function init(args) {
 
   // 6b. Scaffold functions/hello/ example
   await scaffoldFunctions(process.cwd());
+
+  // 6c. RDS-specific: VPC discovery, password generation, SSM storage
+  let vpcId;
+  let subnetIds;
+  if (databaseType === 'rds') {
+    console.log('Discovering default VPC...');
+    vpcId = aws.describeDefaultVpc(region);
+    validateVpcDiscovery(vpcId, region);
+    const subnets = aws.describeVpcSubnets(vpcId, region);
+    subnetIds = validateVpcSubnets(subnets);
+    ok(`Default VPC: ${vpcId} (${subnets.length} subnets)`);
+
+    console.log('Generating master password...');
+    const password = generateRdsPassword();
+    ok('Password generated (30 chars, alphanumeric)');
+    console.log('Storing password in SSM...');
+    aws.ssmPutSecureParameter(
+      `/${name}/db-master-password`, password, region
+    );
+    ok(`Password stored at /${name}/db-master-password`);
+    console.log('');
+  }
 
   // 7. Generate JWT secret
   console.log('Generating secrets...');
@@ -387,9 +471,10 @@ export default async function init(args) {
 
   // 10. Package Lambda and upload artifacts
   console.log('Packaging Lambda...');
+  const templatePath = resolveTemplate(process.cwd(), databaseType);
   const { lambdaKey, functionsKey, templateUrl } = await deployLib.packageArtifacts({
     projectDir: process.cwd(),
-    templatePath: TEMPLATE_PATH,
+    templatePath,
     region,
     stackName: name,
   });
@@ -401,6 +486,10 @@ export default async function init(args) {
   const parameters = { ProjectName: name, LambdaS3Key: lambdaKey };
   if (functionsKey) {
     parameters.FunctionsLambdaS3Key = functionsKey;
+  }
+  if (databaseType === 'rds') {
+    parameters.DefaultVpcId = vpcId;
+    parameters.DbSubnetIds = subnetIds;
   }
   const accountIdForBucket = accountId;
   parameters.LambdaS3Bucket =
@@ -418,19 +507,38 @@ export default async function init(args) {
   );
   const restApiId = getOutputValue(outputs, 'RestApiId');
   const bucketName = getOutputValue(outputs, 'BucketName');
-  const dsqlEndpoint = getOutputValue(outputs, 'DsqlEndpoint');
+
+  let dsqlEndpoint;
+  let databaseConfig;
+  if (databaseType === 'rds') {
+    const dbHost = getOutputValue(outputs, 'DbEndpoint');
+    const dbPort = getOutputValue(outputs, 'DbPort');
+    databaseConfig = {
+      type: 'rds',
+      host: dbHost,
+      port: parseInt(dbPort, 10),
+      name: 'postgres',
+      user: 'boa_admin',
+    };
+  } else {
+    dsqlEndpoint = getOutputValue(outputs, 'DsqlEndpoint');
+  }
   const apiUrl = apiGatewayUrl;
 
   // 12b. Bootstrap better-auth's private schema.
   console.log('Creating auth tables...');
-  bootstrapBetterAuthSchema(dsqlEndpoint, region);
+  const bootstrapCfg = {
+    stackName: name,
+    ...(databaseType === 'rds' ? { database: databaseConfig } : { dsqlEndpoint }),
+  };
+  bootstrapBetterAuthSchema(bootstrapCfg, region);
   ok('better-auth schema ready');
 
   // 13. Keys already generated and stored in SSM at step 8b.
   const pgrestLambdaVersion = getPinnedPgrestLambdaVersion();
 
   // 14. Write config
-  config.write({
+  const cfgToWrite = {
     stackName: name,
     region,
     accountId,
@@ -444,10 +552,15 @@ export default async function init(args) {
     authProvider: 'better-auth',
     pgrestLambdaVersion,
     bucketName,
-    dsqlEndpoint,
     deployedAt: new Date().toISOString(),
     extensions: [],
-  });
+  };
+  if (databaseType === 'rds') {
+    cfgToWrite.database = databaseConfig;
+  } else {
+    cfgToWrite.dsqlEndpoint = dsqlEndpoint;
+  }
+  config.write(cfgToWrite);
   console.log('');
   console.log('Configuration written to .boa/config.json');
 
@@ -471,11 +584,17 @@ export default async function init(args) {
 
   // 17. Write CLAUDE.md for Claude Code skill discovery
   if (!existsSync('CLAUDE.md')) {
-    writeFileSync('CLAUDE.md', generateClaudeMd(name, {
+    const claudeMdCfg = {
       apiUrl, anonKey, serviceRoleKey,
       authProvider: 'better-auth', pgrestLambdaVersion,
-      bucketName, dsqlEndpoint, region,
-    }));
+      bucketName, region,
+    };
+    if (databaseType === 'rds') {
+      claudeMdCfg.database = databaseConfig;
+    } else {
+      claudeMdCfg.dsqlEndpoint = dsqlEndpoint;
+    }
+    writeFileSync('CLAUDE.md', generateClaudeMd(name, claudeMdCfg));
     ok('CLAUDE.md written (Claude Code will load the BOA skill automatically)');
   }
 
@@ -512,8 +631,26 @@ export default async function init(args) {
   console.log('  Auth Provider:    better-auth');
   console.log(`  pgrest-lambda:    ${pgrestLambdaVersion}`);
   console.log(`  S3 Bucket:        ${bucketName}`);
-  console.log(`  DSQL Endpoint:    ${dsqlEndpoint}`);
+  if (databaseType === 'rds') {
+    console.log(`  Database:         RDS for PostgreSQL`);
+  } else {
+    console.log(`  DSQL Endpoint:    ${dsqlEndpoint}`);
+  }
   console.log('');
+
+  if (databaseType === 'rds') {
+    console.log(`Database (PostgreSQL):`);
+    console.log(`  Host:     ${databaseConfig.host}`);
+    console.log(`  Port:     ${databaseConfig.port}`);
+    console.log(`  Database: postgres`);
+    console.log(`  User:     boa_admin`);
+    console.log(`  Password: (stored in SSM at /${name}/db-master-password)`);
+    console.log(`\n  psql "host=${databaseConfig.host} port=5432 dbname=postgres user=boa_admin sslmode=require"`);
+    console.log(`\n  Retrieve password:`);
+    console.log(`    aws ssm get-parameter --name /${name}/db-master-password --with-decryption --query Parameter.Value --output text`);
+    console.log('');
+  }
+
   console.log(`  API Docs:     ${apiUrl}/rest/v1/_docs`);
   console.log(
     '  Your API documentation is live. Add tables and policies, then'

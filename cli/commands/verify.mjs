@@ -100,7 +100,7 @@ export default async function verify(_args) {
   const cfg = config.requireConfig();
   const {
     stackName, region, apiUrl,
-    dsqlEndpoint, bucketName,
+    bucketName,
   } = cfg;
 
   let passed = 0;
@@ -126,7 +126,7 @@ export default async function verify(_args) {
   console.log('Checking auth schema...');
   let authReady = false;
   try {
-    authReady = hasBetterAuthSchema(dsqlEndpoint, region);
+    authReady = hasBetterAuthSchema(cfg, region);
   } catch {
     authReady = false;
   }

@@ -2,12 +2,13 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as aws from '../lib/aws.mjs';
 import * as config from '../lib/config.mjs';
+import { getDbConnection, psqlConnString } from '../lib/database.mjs';
 import { heading, summary, table, blank, color, warn } from '../lib/ui.mjs';
 
 export default async function status(_args) {
   const cfg = config.requireConfig();
   const {
-    stackName, region, apiUrl, dsqlEndpoint, deployedAt,
+    stackName, region, apiUrl, deployedAt,
   } = cfg;
 
   heading('BOA status');
@@ -32,9 +33,9 @@ export default async function status(_args) {
   ]);
 
   try {
-    const token = aws.dsqlGenerateAuthToken(dsqlEndpoint, region);
-    const connstr = `host=${dsqlEndpoint} port=5432 dbname=postgres user=admin sslmode=require`;
-    const psqlEnv = { ...process.env, PGPASSWORD: token };
+    const conn = getDbConnection(cfg, region);
+    const connstr = psqlConnString(conn);
+    const psqlEnv = { ...process.env, PGPASSWORD: conn.password };
 
     const tablesRaw = aws.exec(
       `psql "${connstr}" -t -A -c `

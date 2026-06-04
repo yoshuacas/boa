@@ -27,8 +27,11 @@ export function getRegistry() {
  * Uses parseDocument to preserve CloudFormation tags
  * (!Sub, !Ref, !GetAtt, etc.) during the round-trip.
  */
-export function mergeTemplate(extensions) {
-  const baseText = readFileSync(BASE_TEMPLATE, 'utf8');
+export function mergeTemplate(extensions, databaseType = 'dsql') {
+  const baseFile = databaseType === 'rds'
+    ? join(__dirname, '..', 'templates', 'backend-rds.yaml')
+    : BASE_TEMPLATE;
+  const baseText = readFileSync(baseFile, 'utf8');
   if (!extensions || extensions.length === 0) {
     return baseText;
   }
@@ -106,13 +109,16 @@ export function mergeTemplate(extensions) {
  * Resolve which template file to use for a project.
  * Priority: BOA_TEMPLATE_OVERRIDE > .boa/template.yaml > bundled default.
  */
-export function resolveTemplate(projectDir) {
+export function resolveTemplate(projectDir, databaseType = 'dsql') {
   if (process.env.BOA_TEMPLATE_OVERRIDE) {
     return process.env.BOA_TEMPLATE_OVERRIDE;
   }
   const local = join(projectDir, '.boa', 'template.yaml');
   if (existsSync(local)) {
     return local;
+  }
+  if (databaseType === 'rds') {
+    return join(__dirname, '..', 'templates', 'backend-rds.yaml');
   }
   return BASE_TEMPLATE;
 }
