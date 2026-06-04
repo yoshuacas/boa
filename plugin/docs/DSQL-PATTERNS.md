@@ -2,6 +2,10 @@
 
 Aurora DSQL-specific patterns for the BOA stack.
 
+> These patterns apply only when `database.type` is `dsql`
+> (the default). RDS projects have full PostgreSQL —
+> see [RDS-PATTERNS.md](RDS-PATTERNS.md).
+
 ---
 
 ## DSQL Limitations

@@ -56,6 +56,7 @@ boa/
 | Layer | Service | Notes |
 |-------|---------|-------|
 | Database | Aurora DSQL | Serverless PostgreSQL, scales to zero, IAM auth |
+| Database (alt) | RDS for PostgreSQL | Opt-in via `--database rds`, full PG |
 | Auth | better-auth via pgrest-lambda | Database-backed GoTrue-compatible auth |
 | Authorization | Cedar | Policy-as-code, deny-by-default, ~5μs per eval |
 | Engine | pgrest-lambda (npm) | PostgREST + GoTrue on Lambda, @supabase/supabase-js compatible |
@@ -77,6 +78,7 @@ API Gateway REST + WAF is the default traffic layer. ALB is available as an exte
 6. DSQL: IAM auth tokens, never hardcoded credentials
 7. API Gateway is the default. ALB is available as an extension.
 8. Extensions are optional. The default backend works without any extensions.
+9. `--database rds` gives full PostgreSQL (FK, SERIAL, triggers). DSQL is the default.
 
 ## Plan Execution with rring
 

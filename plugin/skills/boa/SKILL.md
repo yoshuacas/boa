@@ -75,6 +75,40 @@ All operations go through the `boa` CLI. The developer can also run these comman
 | `boa functions <action>` | Manage custom functions (list, invoke, logs, remove) |
 | `boa feedback` | Submit feedback to improve BOA |
 
+## Database Options
+
+BOA supports two database engines, chosen at project creation:
+
+```bash
+boa init my-app --database rds      # RDS for PostgreSQL
+boa init my-app                     # DSQL (default)
+```
+
+The choice is permanent — it cannot be changed after data exists.
+
+**Choose DSQL when:** serverless scale-to-zero matters, you want
+IAM auth, multi-region is planned, and you don't need foreign
+keys or triggers.
+
+**Choose RDS when:** you need foreign keys (`REFERENCES`),
+`SERIAL`/`BIGSERIAL`, triggers, stored procedures, desktop tool
+access (psql, TablePlus, DataGrip), or a region outside
+us-east-1/us-east-2.
+
+| Capability | DSQL | RDS |
+|------------|------|-----|
+| Foreign keys | No | Yes |
+| SERIAL / BIGSERIAL | No | Yes |
+| Triggers / stored procs | No | Yes |
+| Scale to zero | Yes | No (db.t4g.micro minimum) |
+| IAM auth | Yes | No (password in SSM) |
+| Desktop tool access | IAM token required | Standard host/port/user/password |
+| Regions | us-east-1, us-east-2 | Any AWS region |
+
+See [RDS-PATTERNS.md](../../docs/RDS-PATTERNS.md) for RDS-specific
+patterns and [DSQL-PATTERNS.md](../../docs/DSQL-PATTERNS.md) for
+DSQL constraints.
+
 ## Quick Start
 
 There are two entry points depending on what the developer asks:
@@ -622,6 +656,7 @@ Load these on demand when you need detailed patterns:
 - [PITFALLS.md](../../docs/PITFALLS.md) — Quick reference index of all known failures (details in each pattern doc)
 - [ARCHITECTURE.md](../../docs/ARCHITECTURE.md) — DSQL schema patterns per app type
 - [DSQL-PATTERNS.md](../../docs/DSQL-PATTERNS.md) — DSQL constraints, schema patterns, query patterns
+- [RDS-PATTERNS.md](../../docs/RDS-PATTERNS.md) — RDS for PostgreSQL patterns, connection, desktop access
 - [AUTH-PATTERNS.md](../../docs/AUTH-PATTERNS.md) — Auth flows and token handling
 - [API-PATTERNS.md](../../docs/API-PATTERNS.md) — API Gateway + Lambda patterns
 - [STORAGE-PATTERNS.md](../../docs/STORAGE-PATTERNS.md) — S3 presigned URLs, file management

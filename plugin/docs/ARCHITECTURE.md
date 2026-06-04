@@ -335,6 +335,7 @@ const tasks = await pool.query(
 | Decision | Chosen | Rejected | Rationale |
 |----------|--------|----------|-----------|
 | Database | Aurora DSQL | DynamoDB, Aurora Serverless v2 | DSQL scales to zero, PostgreSQL-compatible, IAM auth, no connection management |
+| Database (alt) | RDS for PostgreSQL | — | Full PG (FK, SERIAL, triggers), stable creds, `--database rds` |
 | Auth | better-auth on Aurora DSQL | Cognito, Auth0, custom JWT | Self-contained in the customer's stack, no per-MAU fee, database-backed, agents can inspect sessions with SQL |
 | Authorization | Cedar | PostgreSQL RLS, custom middleware | Policy-as-code, agents can read/write it, deny-by-default, ~5μs per eval |
 | Compute | Lambda (Node.js) | Fargate, EC2, Python Lambda | Scales to zero, no provisioning, Node.js avoids native dependency issues |

@@ -5,7 +5,7 @@ The BOA skill teaches your agent to build serverless backends on AWS.
 ## Backend (all serverless, scales to zero)
 | Layer      | Service                  |
 |------------|--------------------------|
-| Database   | Aurora DSQL              |
+| Database   | Aurora DSQL (default) or RDS for PostgreSQL (`--database rds`) |
 | Auth       | better-auth via pgrest-lambda |
 | Authorization | Access policies (Cedar) |
 | Engine     | pgrest-lambda (npm)      |
@@ -47,7 +47,8 @@ Custom Lambda code should read these flat keys.
 | `docs/POLICIES.md` | Access policies (entity model, examples, SQL translation) |
 | `docs/PITFALLS.md` | Every known failure with fix |
 | `docs/ARCHITECTURE.md` | Schema patterns per app type |
-| `docs/DSQL-PATTERNS.md` | SQL, migrations, access policies |
+| `docs/DSQL-PATTERNS.md` | SQL, migrations, access policies (DSQL only) |
+| `docs/RDS-PATTERNS.md` | RDS for PostgreSQL patterns, connection, desktop access |
 | `docs/MIGRATIONS.md` | Migration file format, runner, patterns |
 | `docs/FUNCTIONS.md` | Custom functions reference (handler, ctx, routing, secrets) |
 | `cli/lib/functions/` | Functions runtime, discovery, packaging, and registry |
