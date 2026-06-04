@@ -1,4 +1,4 @@
-# Code Review: rds-database-option (Updated)
+# Code Review: rds-database-option (Third Review)
 
 Previous review findings are noted with their resolution
 status. New findings from this review are marked [NEW].
@@ -9,152 +9,160 @@ status. New findings from this review are marked [NEW].
 
 **File:** `cli/commands/init.mjs` (line 57-62)
 
-**Previous concern:** The generator used 24 random bytes
-(32 base64 chars) and after stripping could fall below 30.
-
-**Resolution:** The implementation now uses `randomBytes(48)`
-(producing 64 base64 chars), giving ample headroom after
-stripping. The test at Section 4 runs 1000 iterations and
-asserts length is always 30. This is now correct.
+**Resolution:** Uses `randomBytes(48)` (64 base64 chars),
+ample headroom. Test confirms 1000 iterations all produce
+exactly 30 chars.
 
 ### [RESOLVED] `parseArgs` does not guard against missing value after `--database`
 
 **File:** `cli/commands/init.mjs` (line 78-83)
 
-**Previous concern:** Missing value produced a confusing
-"Invalid database type 'undefined'" message.
+**Resolution:** Explicit bounds check throws
+`"--database requires a value."` before reaching
+validation. Test covers this case.
 
-**Resolution:** The implementation now has an explicit
-bounds check (`i + 1 >= args.length || args[i + 1].startsWith('--')`)
-that throws `"--database requires a value."` before
-reaching the validation step. A test case covers this.
+### [RESOLVED] `getTeardownWarningText` returns multi-line string passed to `row()`
 
-### [NEW] `getTeardownWarningText` returns multi-line string passed to `row()`
+**File:** `cli/commands/teardown.mjs` (lines 35-41, 91-93)
 
-**File:** `cli/commands/teardown.mjs` (lines 35-41, 91)
+**Previous concern:** The function returned a string with
+`\n` that broke the box layout.
 
-The RDS path of `getTeardownWarningText()` returns:
-```javascript
-'    • All database tables and data (RDS for PostgreSQL)\n      (a final snapshot will be created before deletion)'
-```
+**Resolution:** The function now returns a single line
+(`'    • All database tables and data (RDS for PostgreSQL)'`)
+and the snapshot note is rendered via a separate `row()`
+call at line 93. The box renders correctly.
 
-This string contains `\n` and is passed to `row()` at
-line 91:
-```javascript
-console.log(row(getTeardownWarningText(cfg)));
-```
+### [RESOLVED] Teardown manual-command suggests `--skip-final-snapshot`
 
-The `row()` function (line 78) does:
-```javascript
-const row = (text) => `║${text.padEnd(BOX_WIDTH, ' ')}║`;
-```
+**File:** `cli/commands/teardown.mjs` (lines 318-323)
 
-`padEnd` does not handle newlines — it counts `\n` and
-everything after it as part of the string's length, but
-the terminal renders the `\n` as a line break. The result
-is a broken box layout where the second line (`(a final
-snapshot will be created before deletion)`) appears
-outside the box border.
+**Previous concern:** Manual command used
+`--skip-final-snapshot`, contradicting the "data protected
+by default" philosophy.
 
-The DSQL path returns a single line without `\n`, so it
-works correctly.
-
-**Proposed test:**
-
-> Given an RDS project config
-> When `getTeardownWarningText(cfg)` is called
-> Then the result either has no newlines, or each line
-> fits within BOX_WIDTH when rendered independently
-
-**Test location:** `cli/__tests__/rds-database-option.test.mjs`
-**Function:** `test_teardown_warning_text_fits_box_width`
-
-**Fix options:**
-1. Return two separate strings and call `row()` on each.
-2. Remove the `\n` and keep it as one line:
-   `'    • All database tables and data (RDS for PostgreSQL)'`
-   (the snapshot detail can be added as a separate `row()` call).
+**Resolution:** The code now uses
+`--final-db-snapshot-identifier ${instanceId}-final`,
+which preserves data as a snapshot before manual deletion.
 
 ### [STILL PRESENT] teardown.mjs destructures `dsqlEndpoint` unconditionally
 
-**File:** `cli/commands/teardown.mjs` (line 71)
+**File:** `cli/commands/teardown.mjs` (line 70)
 
-The destructuring reads `dsqlEndpoint` from `cfg`
-regardless of database type. For RDS projects this is
-`undefined`. The variable is used inside `if (dbType ===
-'dsql')` gates at lines 179 and 273, so it won't crash
-on valid configs. But for a corrupted config where
-`getDatabaseType()` returns `'dsql'` yet `dsqlEndpoint`
-is missing, `dsqlEndpoint.split('.')[0]` at line 179
-would throw.
+```javascript
+const {
+  stackName, region, bucketName, userPoolId, dsqlEndpoint,
+  ...
+} = cfg;
+```
 
-This is defensive-only — not likely in practice — but the
-original recommendation for a clear error on corrupted
-configs remains valid.
+For RDS projects, `dsqlEndpoint` is `undefined`. It's used
+inside `if (dbType === 'dsql')` gates (lines 176, 276),
+so it won't crash on valid configs. But
+`buildDisableDeletionProtectionCmd(cfg)` at line 29-31
+directly accesses `cfg.dsqlEndpoint` without checking for
+`undefined`:
+
+```javascript
+const dsqlEndpoint = cfg.dsqlEndpoint;
+const dsqlClusterId = dsqlEndpoint.split('.')[0];
+```
+
+For a corrupted config where `getDatabaseType()` returns
+`'dsql'` yet `dsqlEndpoint` is missing, this throws a
+`TypeError`. Low probability but worth a guard.
 
 **Proposed test:**
 
-> Given a config with `database.type === 'dsql'` but
-> `dsqlEndpoint` is missing (corrupted config)
+> Given a config with `database.type` absent and
+> `dsqlEndpoint` undefined (corrupted config)
 > When `buildDisableDeletionProtectionCmd(cfg)` is called
-> Then it throws a TypeError (dsqlEndpoint is undefined)
+> Then it throws a clear error (not a raw TypeError on
+> `undefined.split`)
 
-**Test location:** `cli/__tests__/teardown.test.mjs`
-**Function:** `test_teardown_dsql_missing_endpoint_errors`
+**Test location:** `cli/__tests__/rds-database-option.test.mjs`
+**Function:** `test_buildDisableDeletionProtectionCmd_dsql_no_endpoint`
 
 ### [RESOLVED] `buildDeployConfig` stackName propagation
 
-No issue — `stackName` lives at the top-level config and
-`getDbConnection(cfg, region)` accesses it via
-`cfg.stackName`. The design is sound.
+No issue. The design is sound.
 
 ### [STILL PRESENT] `resolveTemplate` returns `.boa/template.yaml` for RDS projects
 
-**File:** `cli/lib/extensions.mjs` (line 115-117)
+**File:** `cli/lib/extensions.mjs` (line 109-112)
 
-The local template takes priority even if it was merged
-from the DSQL base. This is by design (the local template
-is the merged artifact), but a mismatch scenario is
-possible if an operator manually edits config.
+The local template takes priority over the database-type-
+specific base. This is by design — the local template is
+the merged artifact from `mergeTemplate()`. Acceptable
+trade-off, no code change needed.
 
-Acceptable trade-off — no code change needed.
-
-### [NEW] `deploy.mjs` bootstraps auth schema with *pre-deploy* config
+### [RESOLVED] `deploy.mjs` bootstraps auth schema with pre-deploy config
 
 **File:** `cli/commands/deploy.mjs` (line 291)
 
-```javascript
-bootstrapBetterAuthSchema(cfg, region);
-```
+On redeploy of an existing RDS project, `cfg` already has
+`cfg.database.host` from the previous config. On first
+deploy via `init.mjs`, a fresh `bootstrapCfg` is built
+from stack outputs. Both paths are correct.
 
-On **redeploy** of an existing RDS project, `cfg` (loaded
-at line 119 via `config.requireConfig()`) already has
-`cfg.database.host` from the previous deployment's config
-file, so `getDbConnection(cfg, region)` will resolve
-correctly.
-
-On **first deploy** via `init.mjs`, a fresh `bootstrapCfg`
-is constructed from stack outputs (line 535-538), so the
-host is populated from the CloudFormation output.
-
-This is correct for both paths. Noting for completeness.
-
-### [NEW] `psqlConnString` does not quote values containing spaces
+### [STILL PRESENT — low risk] `psqlConnString` does not quote values containing spaces
 
 **File:** `cli/lib/database.mjs` (line 29-31)
 
+In practice, all values (host, port, dbName, user) are
+controlled internally and never contain spaces. No action
+needed.
+
+### [NEW] `deploy.mjs` omits `stackName` from `buildDeployConfig` result when RDS branch runs
+
+**File:** `cli/commands/deploy.mjs` (lines 66-75)
+
+The RDS branch in `buildDeployConfig()` constructs:
 ```javascript
-export function psqlConnString(conn) {
-  return `host=${conn.host} port=${conn.port} dbname=${conn.dbName} user=${conn.user} sslmode=require`;
-}
+result.database = {
+  type: 'rds',
+  host: dbHost,
+  port: parseInt(dbPort, 10),
+  name: 'postgres',
+  user: 'boa_admin',
+};
 ```
 
-If any field (e.g., `dbName`) contained a space, the
-connection string would be malformed. In practice, RDS
-host, port, dbName (`postgres`), and user (`boa_admin`)
-never contain spaces, so this is a theoretical concern
-only. The DSQL path has identical behavior (previously
-hardcoded the same format). No action needed.
+The `result` object (line 48) already includes `stackName`
+from `cfg.stackName`, so `getDbConnection()` will have
+access to it when reading the saved config. This is
+correct — noting for completeness only.
+
+### [NEW] `getDbConnection` silently produces `/undefined/db-master-password` when `stackName` is missing
+
+**File:** `cli/lib/database.mjs` (lines 13-14)
+
+```javascript
+const password = aws.ssmGetParameter(
+  `/${cfg.stackName}/db-master-password`, region
+);
+```
+
+If `cfg.stackName` is `undefined` (e.g., a hand-edited
+config file), the SSM path becomes
+`/undefined/db-master-password`. This will fail at AWS
+with "ParameterNotFound" rather than a clear local error.
+Low risk since `config.requireConfig()` ensures stackName
+is present in normal flows, but a defensive check would
+improve the error path.
+
+**Proposed test:**
+
+> Given a config `{ database: { type: 'rds', host: 'h',
+> port: 5432, name: 'postgres', user: 'u' } }` (no
+> `stackName`)
+> When `getDbConnection(cfg, region)` is called
+> Then the SSM path will be `/undefined/db-master-password`
+> (documenting the behavior; a guard could throw a clearer
+> error)
+
+**Test location:** `cli/__tests__/rds-database-option.test.mjs`
+**Function:** `test_getDbConnection_rds_requires_stackName`
 
 ## Sustainability
 
@@ -163,104 +171,84 @@ hardcoded the same format). No action needed.
 **Files:** `cli/commands/init.mjs` (lines 518-527) and
 `cli/commands/deploy.mjs` (lines 66-75)
 
-The RDS database config shape is constructed identically
-in two places. Acceptable for now — extract a helper if
-a third site appears.
+The `{ type: 'rds', host, port: parseInt(...), name:
+'postgres', user: 'boa_admin' }` shape is constructed
+identically in two places. Acceptable for now — extract a
+helper if a third site appears.
 
 ### [RESOLVED] No teardown verification for RDS
 
-**File:** `cli/commands/teardown.mjs` (lines 298-325)
+The verification section at line 301 includes an `else if
+(dbType === 'rds')` branch that calls
+`aws rds describe-db-instances` and checks the instance
+status. Matches the DSQL pattern.
 
-**Previous concern:** No RDS cleanup verification existed.
+### [STILL PRESENT — but mitigated] No SSM parameter cleanup on teardown
 
-**Resolution:** The verification section now includes an
-`else if (dbType === 'rds')` branch (line 298) that calls
-`aws rds describe-db-instances` and checks if the instance
-status is `deleting` or gone. This matches the DSQL
-verification pattern.
+The `/<stackName>/db-master-password` SSM parameter is now
+cleaned up as part of the general SSM parameter sweep at
+lines 232-253, which deletes all parameters under
+`/<stackName>/`. This resolves the concern about orphaned
+credentials.
 
-### [STILL PRESENT] No SSM parameter cleanup on teardown
+### [STILL PRESENT] No explicit RDS resource deletion in teardown
 
-The `/<stackName>/db-master-password` SSM parameter is not
-deleted during teardown. This is consistent with other SSM
-params (jwt-secret, etc.) being left behind. Low risk once
-the DB is deleted, but unique in that it's a
-`SecureString` credential. Consider a future cleanup step.
-
-### [NEW] Teardown manual-command suggests `--skip-final-snapshot`
-
-**File:** `cli/commands/teardown.mjs` (lines 315-319)
-
-When the RDS instance still exists after stack deletion,
-the manual command printed includes `--skip-final-snapshot`:
-```javascript
-manualCommands.push(
-  `aws rds delete-db-instance`
-    + ` --db-instance-identifier ${instanceId}`
-    + ` --skip-final-snapshot`
-    + ` --region ${region}`
-);
-```
-
-This contradicts the project's "data protected by default"
-philosophy and the `DeletionPolicy: Snapshot` on the
-template. If the user runs this manual command, they lose
-the safety net. Consider `--final-db-snapshot-identifier`
-instead, or add a warning comment in the output.
-
-**Proposed test:**
-
-> Given an RDS project where the instance persists after
-> stack deletion
-> When manual cleanup commands are printed
-> Then the command should include
-> `--final-db-snapshot-identifier` (not
-> `--skip-final-snapshot`)
-
-**Test location:** `cli/__tests__/teardown.test.mjs`
-**Function:** `test_teardown_rds_manual_cmd_preserves_snapshot`
+For DSQL projects, teardown explicitly calls
+`aws dsql delete-cluster` (line 180) to remove the
+retained DSQL cluster after stack deletion. For RDS
+projects, no analogous step exists — the RDS instance is
+deleted by CloudFormation (via `DeletionPolicy: Snapshot`).
+This is correct behavior: CloudFormation handles RDS
+deletion and creates a final snapshot. No manual delete
+step is needed because unlike DSQL's `DeletionPolicy:
+Retain`, RDS uses `DeletionPolicy: Snapshot` which does
+delete the instance.
 
 ## Idiomatic Usage
 
 ### [STILL PRESENT] Parse helpers as separate exports in `aws.mjs`
 
 `parseDescribeDefaultVpcOutput` and
-`parseDescribeVpcSubnetsOutput` break the pattern of
-the other AWS wrappers which parse internally. This is a
-reasonable testability trade-off and consistent within the
-new functions.
+`parseDescribeVpcSubnetsOutput` break the pattern of the
+other AWS wrappers which parse internally. Reasonable
+testability trade-off.
 
 ### [STILL PRESENT] `validateVpcDiscovery` returns `undefined` on success
 
-Idiomatic throw-or-pass-through pattern, consistent with
-`validateStackName`. No concern.
+Idiomatic throw-or-pass-through pattern. Consistent with
+`validateStackName`.
 
-### [NEW] `buildDisableDeletionProtectionCmd` reads `cfg.region` instead of accepting region as parameter
+### [STILL PRESENT] `buildDisableDeletionProtectionCmd` reads `cfg.region`
 
-**File:** `cli/commands/teardown.mjs` (line 24-33)
+Unlike `getDbConnection(cfg, region)`, this function reads
+`cfg.region` directly. Works because `cfg` always has
+`region` populated. Stylistic inconsistency only.
 
-The function reads `cfg.region` from the config object,
-unlike other functions in the codebase that accept
-`region` as a separate parameter (e.g.,
-`getDbConnection(cfg, region)`, `bootstrapBetterAuthSchema(cfg, region)`).
+### [NEW] `describeDefaultVpc` has a stray closing brace indentation
 
-This works because `cfg` always has `region` populated,
-but it's inconsistent with the `database.mjs` pattern.
-Not a bug — stylistic only.
+**File:** `cli/lib/aws.mjs` (line 76)
+
+```javascript
+export function describeDefaultVpc(region) {
+  const result = exec(`...`);
+  return parseDescribeDefaultVpcOutput(result);
+  }   // <-- indented as if nested, but this is the function close
+```
+
+The extra indentation on the closing `}` is cosmetic but
+may confuse readers into thinking there's a missing block.
+Not a functional issue.
 
 ## Test Quality
 
 ### [RESOLVED] Missing: `parseArgs` with `--database` at end of args
 
-The test file now includes a test case (line 94-104) that
-exercises `parseArgs(['my-app', '--database'])` and
-asserts the error message matches `/requires a value/`.
+Test case at line 94-104 covers this.
 
 ### [RESOLVED] Password length assertion intermittent failure
 
-Fixed by using 48 bytes. The test now includes a
-1000-iteration stability check (line 189-195) that passes
-reliably.
+Fixed by using 48 bytes. 1000-iteration stability test
+passes reliably.
 
 ### [STILL RELEVANT] Missing: `getDbConnection` with RDS config missing `stackName`
 
@@ -270,8 +258,8 @@ reliably.
 > port: 5432, name: 'postgres', user: 'u' } }` (no
 > `stackName`)
 > When `getDbConnection(cfg, region)` is called
-> Then it constructs SSM path as `/undefined/db-master-password`
-> (which will fail at AWS with a descriptive error)
+> Then it constructs SSM path as
+> `/undefined/db-master-password`
 
 **Test location:** `cli/__tests__/rds-database-option.test.mjs`
 **Function:** `test_getDbConnection_rds_requires_stackName`
@@ -283,7 +271,8 @@ reliably.
 > Given an RDS project config and stack outputs that do
 > NOT include `DbEndpoint`
 > When `buildDeployConfig(cfg, outputs, [])` is called
-> Then `result.database.host` is `undefined`
+> Then `result.database.host` is `undefined` (silent
+> failure)
 
 **Test location:** `cli/__tests__/rds-database-option.test.mjs`
 **Function:** `test_buildDeployConfig_rds_missing_db_output`
@@ -302,10 +291,12 @@ reliably.
 
 ### [STILL RELEVANT] Tests rely heavily on source code inspection
 
-Sections 7, 8, and 13 still use `readFileSync` +
-`source.includes()` assertions. This is an acknowledged
-limitation of testing ESM modules with `node:test` without
-a mocking framework. Acceptable but brittle.
+Sections 7, 8, and 13 use `readFileSync` +
+`source.includes()` assertions. Acknowledged limitation
+of testing ESM modules with `node:test` without a mocking
+framework. Acceptable but brittle — a rename of an import
+path could break these tests without any behavioral
+change.
 
 ### [STILL RELEVANT] Missing: `mergeTemplate` with RDS + ALB composition
 
@@ -319,29 +310,49 @@ a mocking framework. Acceptable but brittle.
 **Test location:** `cli/__tests__/rds-database-option.test.mjs`
 **Function:** `test_mergeTemplate_rds_with_alb_strips_api_gateway`
 
-### [NEW] Missing: `getTeardownWarningText` output format validation
+### [NEW] Missing: `generateRdsPassword` can theoretically produce fewer than 30 chars after stripping
+
+While 48 bytes → 64 base64 chars provides ample headroom,
+the function does not guard against the case where the
+stripped result is shorter than 30 chars. The 1000-
+iteration test gives strong empirical confidence but not
+a mathematical guarantee.
+
+**Proposed test (property-based):**
+
+> Given `randomBytes` is mocked to return worst-case input
+> (all base64-special chars like `++++/////====...`)
+> When `generateRdsPassword()` is called
+> Then it either returns a 30-char string OR throws an
+> error (currently it would return an empty string)
+
+**Test location:** `cli/__tests__/rds-database-option.test.mjs`
+**Function:** `test_generateRdsPassword_worst_case_input`
+
+Note: This is extremely unlikely with 48 random bytes
+(odds of having fewer than 30 alphanumeric chars after
+stripping from 64 base64 chars are astronomically low),
+but the function doesn't assert or retry. A `while` loop
+or assertion would make it provably correct.
+
+### [NEW] Missing: `buildDeployConfig` propagates `cfg.database` fields on redeploy
 
 **Proposed test:**
 
-> Given an RDS config
-> When `getTeardownWarningText(cfg)` is returned
-> Then the string does not contain `\n` (or if it does,
-> it's handled by the caller with multiple `row()` calls)
+> Given an RDS project config with existing
+> `database.type === 'rds'` and stack outputs including
+> `DbEndpoint` and `DbPort`
+> When `buildDeployConfig(cfg, outputs, [])` is called
+> Then `result.database.type` is 'rds' AND
+> `result.database.name` is 'postgres' AND
+> `result.database.user` is 'boa_admin'
 
 **Test location:** `cli/__tests__/rds-database-option.test.mjs`
-**Function:** `test_getTeardownWarningText_single_line`
+**Function:** `test_buildDeployConfig_rds_preserves_database_shape`
 
-### [NEW] Missing: `buildDisableDeletionProtectionCmd` with DSQL config missing `dsqlEndpoint`
-
-**Proposed test:**
-
-> Given a config where `getDatabaseType()` returns 'dsql'
-> but `cfg.dsqlEndpoint` is undefined
-> When `buildDisableDeletionProtectionCmd(cfg)` is called
-> Then it throws (cannot call `.split()` on undefined)
-
-**Test location:** `cli/__tests__/rds-database-option.test.mjs`
-**Function:** `test_buildDisableDeletionProtectionCmd_dsql_no_endpoint`
+Note: This is already tested by the existing Section 11
+test, but that test doesn't assert on `type`, `name`, or
+`user` explicitly — only on `host` and `port`.
 
 ## Test Harness Gaps
 
@@ -351,11 +362,11 @@ a mocking framework. Acceptable but brittle.
 any future integration test that calls `getDbConnection`
 for RDS
 
-**Description:** The `getDbConnection` function for RDS
-calls `aws.ssmGetParameter()` which executes a child
-process. The test suite works around this by checking
-source patterns. A proper harness would need
-`node:test` `mock.module()` or a DI point.
+**Description:** `getDbConnection` for RDS calls
+`aws.ssmGetParameter()` which executes a child process.
+The test suite works around this by checking source
+patterns. A proper harness would need `node:test`
+`mock.module()` or a DI point.
 
 ### [STILL PRESENT] No fake binary or subprocess harness for `psql` calls
 
@@ -365,30 +376,13 @@ source patterns. A proper harness would need
 **Description:** Both paths call `psql` via exec. No fake
 binary exists. This gap is shared with DSQL.
 
-### [NEW] No test for `row()` interaction with multi-line strings
-
-**Needed by:** `test_getTeardownWarningText_single_line`
-
-**Description:** The `row()` function in `teardown.mjs`
-assumes its input is a single line. There is no assertion
-or guard ensuring inputs don't contain newlines. If
-`getTeardownWarningText` is fixed to return a single line
-(recommended), this gap becomes moot. Otherwise, `row()`
-needs to handle multi-line inputs by splitting and
-wrapping each line.
-
 ## Documentation
 
 ### [RESOLVED] RDS teardown behavior documented in user-facing output
 
-**Previous concern:** The teardown warning didn't mention
-the final snapshot.
-
-**Resolution:** `getTeardownWarningText()` for RDS now
-includes "(a final snapshot will be created before
-deletion)" in the text. However, this text is broken by
-the multi-line/`row()` rendering issue noted in
-Correctness above.
+The teardown box at line 93 adds
+`'      (a final snapshot will be created)'` for RDS
+projects, properly rendered as a separate `row()` call.
 
 ### [STILL PRESENT] No `.kiro/` skill or steering files need updates
 
@@ -399,12 +393,31 @@ conventions.
 
 The external agent interface is unchanged.
 
-### [NEW] `cli/skill/docs/RDS-PATTERNS.md` duplicated in two locations
+### [STILL PRESENT] `cli/skill/docs/RDS-PATTERNS.md` duplicated in two locations
 
-The same content exists at both `cli/skill/docs/RDS-PATTERNS.md`
-and `plugin/docs/RDS-PATTERNS.md`. This is intentional
-per the repository structure (plugin is self-contained,
-skill is CLI-bundled), but if one is updated the other
-must be too. Consider a symlink or build step to keep
-them in sync, though this is a pre-existing pattern
-(DSQL-PATTERNS.md is also duplicated).
+Same content at `cli/skill/docs/RDS-PATTERNS.md` and
+`plugin/docs/RDS-PATTERNS.md`. Intentional per repo
+structure (plugin is self-contained). Pre-existing pattern
+(DSQL-PATTERNS.md is also duplicated). No action needed.
+
+### [NEW] Generated CLAUDE.md references `boa migrate` as "Apply pending SQL migrations to DSQL"
+
+**File:** `cli/commands/init.mjs` (line 158)
+
+The generated CLAUDE.md commands table includes:
+```
+| `boa migrate` | Apply pending SQL migrations to DSQL |
+```
+
+For RDS projects, this should say "...to RDS" or simply
+"...to the database". This line is not branched on database
+type, so RDS projects get a misleading command description.
+
+**Proposed test:**
+
+> Given `database.type === 'rds'`
+> When `generateClaudeMd()` runs
+> Then the output does NOT contain "migrations to DSQL"
+
+**Test location:** `cli/__tests__/rds-database-option.test.mjs`
+**Function:** `test_generateClaudeMd_rds_no_dsql_in_migrate_description`
