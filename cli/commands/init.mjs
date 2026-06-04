@@ -155,7 +155,7 @@ All operations go through the \`boa\` CLI. The developer can also run these comm
 | Command | What it does |
 |---------|-------------|
 | \`boa deploy\` | Rebuild + redeploy (SAM build/deploy, bundle policies) |
-| \`boa migrate\` | Apply pending SQL migrations to DSQL |
+| \`boa migrate\` | Apply pending SQL migrations to the database |
 | \`boa verify\` | Check all backend components are correct |
 | \`boa status\` | Show backend info, tables, pending migrations |
 | \`boa check\` | Check required tools + AWS credentials |
