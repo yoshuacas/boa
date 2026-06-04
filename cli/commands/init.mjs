@@ -55,7 +55,7 @@ export function validateVpcSubnets(subnets) {
 }
 
 export function generateRdsPassword() {
-  return randomBytes(24)
+  return randomBytes(48)
     .toString('base64')
     .replace(/[+/=@"'\s]/g, '')
     .slice(0, 30);
@@ -76,6 +76,11 @@ export function parseArgs(args) {
       region = args[i + 1];
       i++;
     } else if (args[i] === '--database' || args[i] === '--db') {
+      if (i + 1 >= args.length || args[i + 1].startsWith('--')) {
+        throw new Error(
+          `--database requires a value.\n  --database accepts 'dsql' or 'rds'.`
+        );
+      }
       databaseType = args[++i];
       const valid = ['dsql', 'rds'];
       if (!valid.includes(databaseType)) {

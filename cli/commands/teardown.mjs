@@ -35,7 +35,7 @@ export function buildDisableDeletionProtectionCmd(cfg) {
 export function getTeardownWarningText(cfg) {
   const dbType = getDatabaseType(cfg);
   if (dbType === 'rds') {
-    return '    • All database tables and data (RDS for PostgreSQL)';
+    return '    • All database tables and data (RDS for PostgreSQL)\n      (a final snapshot will be created before deletion)';
   }
   return '    • All database tables and data (Aurora DSQL)';
 }
@@ -294,6 +294,33 @@ export default async function teardown(_args) {
       }
     } catch {
       ok('DSQL cluster: gone');
+    }
+  } else if (dbType === 'rds') {
+    const instanceId = `${stackName}-db`;
+    try {
+      const dbJson = aws.exec(
+        `aws rds describe-db-instances`
+          + ` --db-instance-identifier ${shellEscape(instanceId)}`
+          + ` --region ${shellEscape(region)}`
+          + ` --output json`
+      );
+      const instances = JSON.parse(dbJson);
+      const db = instances.DBInstances?.[0];
+      if (!db || db.DBInstanceStatus === 'deleting') {
+        ok(`RDS instance: ${db ? 'deleting' : 'gone'}`);
+      } else {
+        fail(`RDS instance still exists`
+          + ` (status: ${db.DBInstanceStatus})`);
+        allClean = false;
+        manualCommands.push(
+          `aws rds delete-db-instance`
+            + ` --db-instance-identifier ${instanceId}`
+            + ` --skip-final-snapshot`
+            + ` --region ${region}`
+        );
+      }
+    } catch {
+      ok('RDS instance: gone');
     }
   }
 

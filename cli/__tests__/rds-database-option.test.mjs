@@ -72,6 +72,18 @@ describe('Argument Parsing (parseArgs)', () => {
       'parseArgs should throw for invalid database types with the exact error message'
     );
   });
+
+  it('--database at end of args (no value) throws requires-value error', async () => {
+    const { parseArgs } = await import('../commands/init.mjs');
+    assert.throws(
+      () => parseArgs(['my-app', '--database']),
+      (err) => {
+        assert.match(err.message, /requires a value/,
+          'Error should say a value is required, not mention undefined');
+        return true;
+      }
+    );
+  });
 });
 
 // ──────────────────────────────────────────────────────────
@@ -207,6 +219,15 @@ describe('Password Generation', () => {
       pw.length, 30,
       `Password should be 30 characters, got ${pw.length}: "${pw}"`
     );
+  });
+
+  it('always produces exactly 30 characters (1000 iterations)', async () => {
+    const { generateRdsPassword } = await import('../commands/init.mjs');
+    for (let i = 0; i < 1000; i++) {
+      const pw = generateRdsPassword();
+      assert.equal(pw.length, 30,
+        `Iteration ${i}: expected 30 chars, got ${pw.length}: "${pw}"`);
+    }
   });
 
   it('generates only RDS-safe characters (1000 iterations)', async () => {
