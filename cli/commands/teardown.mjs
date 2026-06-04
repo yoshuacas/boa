@@ -35,7 +35,7 @@ export function buildDisableDeletionProtectionCmd(cfg) {
 export function getTeardownWarningText(cfg) {
   const dbType = getDatabaseType(cfg);
   if (dbType === 'rds') {
-    return '    • All database tables and data (RDS for PostgreSQL)\n      (a final snapshot will be created before deletion)';
+    return '    • All database tables and data (RDS for PostgreSQL)';
   }
   return '    • All database tables and data (Aurora DSQL)';
 }
@@ -89,6 +89,9 @@ export default async function teardown(_args) {
   console.log(hr('╠', '╣'));
   console.log(row('  This will PERMANENTLY DESTROY:'));
   console.log(row(getTeardownWarningText(cfg)));
+  if (getDatabaseType(cfg) === 'rds') {
+    console.log(row('      (a final snapshot will be created)'));
+  }
   console.log(row('    • All user accounts'));
   console.log(row('    • All uploaded files (S3)'));
   console.log(row('    • All Lambda functions and API endpoints'));
@@ -315,7 +318,7 @@ export default async function teardown(_args) {
         manualCommands.push(
           `aws rds delete-db-instance`
             + ` --db-instance-identifier ${instanceId}`
-            + ` --skip-final-snapshot`
+            + ` --final-db-snapshot-identifier ${instanceId}-final`
             + ` --region ${region}`
         );
       }
