@@ -57,3 +57,29 @@ export function dsqlGenerateAuthToken(endpoint, region) {
     `aws dsql generate-db-connect-admin-auth-token --hostname ${shellEscape(endpoint)} --region ${shellEscape(region)}`
   );
 }
+
+export function buildSsmPutSecureCommand(name, value, region) {
+  return `aws ssm put-parameter --name ${shellEscape(name)} --value ${shellEscape(value)} --type SecureString --overwrite --region ${shellEscape(region)}`;
+}
+
+export function ssmPutSecureParameter(name, value, region) {
+  exec(buildSsmPutSecureCommand(name, value, region));
+}
+
+export function parseDescribeDefaultVpcOutput(output) {
+  return output === 'None' ? null : output;
+}
+
+export function describeDefaultVpc(region) {
+  const result = exec(`aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text --region ${shellEscape(region)}`);
+  return parseDescribeDefaultVpcOutput(result);
+}
+
+export function parseDescribeVpcSubnetsOutput(json) {
+  return JSON.parse(json);
+}
+
+export function describeVpcSubnets(vpcId, region) {
+  const json = exec(`aws ec2 describe-subnets --filters Name=vpc-id,Values=${shellEscape(vpcId)} --query 'Subnets[].{SubnetId:SubnetId,Az:AvailabilityZone}' --output json --region ${shellEscape(region)}`);
+  return parseDescribeVpcSubnetsOutput(json);
+}
