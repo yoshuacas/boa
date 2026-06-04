@@ -88,7 +88,7 @@ export default async function teardown(_args) {
   console.log(row(center('DESTRUCTIVE OPERATION')));
   console.log(hr('╠', '╣'));
   console.log(row('  This will PERMANENTLY DESTROY:'));
-  console.log(row('    • All database tables and data (Aurora DSQL)'));
+  console.log(row(getTeardownWarningText(cfg)));
   console.log(row('    • All user accounts'));
   console.log(row('    • All uploaded files (S3)'));
   console.log(row('    • All Lambda functions and API endpoints'));
@@ -103,7 +103,11 @@ export default async function teardown(_args) {
   console.log('');
   console.log(`  Stack:     ${stackName}`);
   console.log(`  Region:    ${region}`);
-  console.log(`  Database:  ${dsqlEndpoint}`);
+  const dbType = getDatabaseType(cfg);
+  const dbDisplay = dbType === 'rds'
+    ? (cfg.database?.host || 'RDS for PostgreSQL')
+    : dsqlEndpoint;
+  console.log(`  Database:  ${dbDisplay}`);
   console.log(`  Auth:      ${authProvider}`);
   console.log(`  Storage:   ${bucketName}`);
   console.log('');
@@ -123,20 +127,18 @@ export default async function teardown(_args) {
 
   console.log('');
 
-  // 7. Disable DSQL deletion protection
+  // 7. Disable deletion protection
   console.log(
     'Disabling deletion protection on stateful resources...'
   );
-  const dsqlClusterId = dsqlEndpoint.split('.')[0];
   try {
-    aws.exec(
-      `aws dsql update-cluster --identifier ${shellEscape(dsqlClusterId)}` +
-        ` --no-deletion-protection-enabled --region ${shellEscape(region)}`
-    );
+    aws.exec(buildDisableDeletionProtectionCmd(cfg));
   } catch {
     // Ignore errors
   }
-  ok('DSQL deletion protection disabled');
+  ok(dbType === 'rds'
+    ? 'RDS deletion protection disabled'
+    : 'DSQL deletion protection disabled');
 
   // 8. Disable Cognito deletion protection for legacy backends
   if (userPoolId) {
@@ -173,19 +175,22 @@ export default async function teardown(_args) {
   console.log('');
   console.log('Deleting retained resources...');
 
-  try {
-    aws.exec(
-      `aws dsql delete-cluster`
-        + ` --identifier ${shellEscape(dsqlClusterId)}`
-        + ` --region ${shellEscape(region)}`
-    );
-    ok(`DSQL cluster '${dsqlClusterId}' delete initiated`);
-  } catch (e) {
-    if (e.message?.includes('ResourceNotFoundException')) {
-      ok(`DSQL cluster '${dsqlClusterId}' already gone`);
-    } else {
-      fail(`DSQL cluster '${dsqlClusterId}' delete failed:`
-        + ` ${e.message}`);
+  if (dbType === 'dsql') {
+    const dsqlClusterId = dsqlEndpoint.split('.')[0];
+    try {
+      aws.exec(
+        `aws dsql delete-cluster`
+          + ` --identifier ${shellEscape(dsqlClusterId)}`
+          + ` --region ${shellEscape(region)}`
+      );
+      ok(`DSQL cluster '${dsqlClusterId}' delete initiated`);
+    } catch (e) {
+      if (e.message?.includes('ResourceNotFoundException')) {
+        ok(`DSQL cluster '${dsqlClusterId}' already gone`);
+      } else {
+        fail(`DSQL cluster '${dsqlClusterId}' delete failed:`
+          + ` ${e.message}`);
+      }
     }
   }
 
@@ -264,29 +269,32 @@ export default async function teardown(_args) {
   let allClean = true;
   const manualCommands = [];
 
-  try {
-    const clusterJson = aws.exec(
-      `aws dsql get-cluster`
-        + ` --identifier ${shellEscape(dsqlClusterId)}`
-        + ` --region ${shellEscape(region)}`
-        + ` --output json`
-    );
-    const cluster = JSON.parse(clusterJson);
-    if (cluster.status === 'DELETING'
-        || cluster.status === 'DELETED') {
-      ok(`DSQL cluster: ${cluster.status}`);
-    } else {
-      fail(`DSQL cluster still exists`
-        + ` (status: ${cluster.status})`);
-      allClean = false;
-      manualCommands.push(
-        `aws dsql delete-cluster`
-          + ` --identifier ${dsqlClusterId}`
-          + ` --region ${region}`
+  if (dbType === 'dsql') {
+    const dsqlClusterId = dsqlEndpoint.split('.')[0];
+    try {
+      const clusterJson = aws.exec(
+        `aws dsql get-cluster`
+          + ` --identifier ${shellEscape(dsqlClusterId)}`
+          + ` --region ${shellEscape(region)}`
+          + ` --output json`
       );
+      const cluster = JSON.parse(clusterJson);
+      if (cluster.status === 'DELETING'
+          || cluster.status === 'DELETED') {
+        ok(`DSQL cluster: ${cluster.status}`);
+      } else {
+        fail(`DSQL cluster still exists`
+          + ` (status: ${cluster.status})`);
+        allClean = false;
+        manualCommands.push(
+          `aws dsql delete-cluster`
+            + ` --identifier ${dsqlClusterId}`
+            + ` --region ${region}`
+        );
+      }
+    } catch {
+      ok('DSQL cluster: gone');
     }
-  } catch {
-    ok('DSQL cluster: gone');
   }
 
   if (userPoolId) {
