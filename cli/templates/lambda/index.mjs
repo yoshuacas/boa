@@ -1,5 +1,26 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createPgrest } from 'pgrest-lambda';
 import { handler as uploadHandler } from './presigned-upload.mjs';
+
+// RDS for PostgreSQL presents a certificate signed by the Amazon RDS root CA,
+// which is not in Node's default trust store. To verify the chain (rather than
+// disable verification) we ship the RDS global CA bundle in the deployment
+// package and hand it to pgrest-lambda as the database TLS CA. DSQL projects
+// have no PG_HOST and skip this entirely.
+function rdsDatabaseConfig() {
+  if (!process.env.PG_HOST) return undefined;
+  const caPath = fileURLToPath(new URL('./rds-global-bundle.pem', import.meta.url));
+  return {
+    host: process.env.PG_HOST,
+    port: process.env.PG_PORT ? parseInt(process.env.PG_PORT, 10) : undefined,
+    user: process.env.PG_USER,
+    passwordSsmParam: process.env.PG_PASSWORD_SSM_PARAM || null,
+    database: process.env.PG_DATABASE,
+    region: process.env.REGION_NAME,
+    ssl: { ca: readFileSync(caPath, 'utf8'), rejectUnauthorized: true },
+  };
+}
 
 function getStorageOpenApiPaths(baseUrl) {
   const storageUrl = baseUrl.replace(/\/rest\/v1\/?$/, '');
@@ -89,6 +110,9 @@ const pgrest = createPgrest({
   cors: {
     allowedOrigins: (origin) => isAllowedOrigin(origin, ALLOWED_ORIGINS),
   },
+  // RDS only: pass an explicit DB config carrying the CA bundle. For DSQL this
+  // is undefined and pgrest-lambda falls back to its DSQL env-var path.
+  database: rdsDatabaseConfig(),
 });
 
 // ALB requires statusDescription in responses (e.g. "200 OK").

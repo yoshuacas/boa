@@ -75,7 +75,10 @@ Resources:
     Properties:
       DBInstanceIdentifier: !Sub '${ProjectName}-db'
       Engine: postgres
-      EngineVersion: '16.4'
+      # Pin the major version only; RDS selects the latest supported minor.
+      # Exact minors (e.g. 16.4) get retired and then fail with
+      # "Cannot find version X for postgres".
+      EngineVersion: '16'
       DBInstanceClass: !Ref DbInstanceClass
       AllocatedStorage: !Ref DbAllocatedStorage
       DBName: postgres
@@ -161,6 +164,24 @@ Resources:
                 Resource:
                   - !Sub 'arn:aws:s3:::${StorageBucket}'
                   - !Sub 'arn:aws:s3:::${StorageBucket}/*'
+        # Read + decrypt the DB master password at connect time. The password
+        # is a SecureString, so the execution role needs both ssm:GetParameter
+        # and kms:Decrypt (scoped to SSM via the default aws/ssm key).
+        - PolicyName: DbSecretRead
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/db-master-password'
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
 
   # -------------------------------------------------------
   # Compute — Lambda API function
@@ -182,7 +203,10 @@ Resources:
           PG_HOST: !GetAtt DbInstance.Endpoint.Address
           PG_PORT: !GetAtt DbInstance.Endpoint.Port
           PG_USER: !Ref DbMasterUsername
-          PG_PASSWORD: !Sub '{{resolve:ssm-secure:/${ProjectName}/db-master-password}}'
+          # CloudFormation forbids ssm-secure references in Lambda env vars,
+          # so pass the SecureString parameter NAME; pgrest-lambda resolves and
+          # decrypts it at connect time (requires ssm:GetParameter + KMS decrypt).
+          PG_PASSWORD_SSM_PARAM: !Sub '/${ProjectName}/db-master-password'
           PG_DATABASE: postgres
           PG_SSL: 'true'
           REGION_NAME: !Ref 'AWS::Region'
@@ -265,6 +289,22 @@ Resources:
                   - ssm:GetParameter
                   - ssm:GetParameters
                 Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/functions/*'
+        # Read + decrypt the DB master password (SecureString) at connect time.
+        - PolicyName: DbSecretRead
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/db-master-password'
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
         - PolicyName: LambdaInvokeSelf
           PolicyDocument:
             Version: '2012-10-17'
@@ -291,7 +331,10 @@ Resources:
           PG_HOST: !GetAtt DbInstance.Endpoint.Address
           PG_PORT: !GetAtt DbInstance.Endpoint.Port
           PG_USER: !Ref DbMasterUsername
-          PG_PASSWORD: !Sub '{{resolve:ssm-secure:/${ProjectName}/db-master-password}}'
+          # CloudFormation forbids ssm-secure references in Lambda env vars,
+          # so pass the SecureString parameter NAME; pgrest-lambda resolves and
+          # decrypts it at connect time (requires ssm:GetParameter + KMS decrypt).
+          PG_PASSWORD_SSM_PARAM: !Sub '/${ProjectName}/db-master-password'
           PG_DATABASE: postgres
           PG_SSL: 'true'
           REGION_NAME: !Ref 'AWS::Region'
