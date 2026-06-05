@@ -27,5 +27,8 @@ export function getDbConnection(cfg, region) {
 }
 
 export function psqlConnString(conn) {
-  return `host=${conn.host} port=${conn.port} dbname=${conn.dbName} user=${conn.user} sslmode=require`;
+  // connect_timeout bounds each connection attempt. Without it, a public
+  // RDS endpoint that is briefly unreachable makes psql (and therefore
+  // `boa init` / `migrate`) hang indefinitely instead of failing fast.
+  return `host=${conn.host} port=${conn.port} dbname=${conn.dbName} user=${conn.user} sslmode=require connect_timeout=15`;
 }

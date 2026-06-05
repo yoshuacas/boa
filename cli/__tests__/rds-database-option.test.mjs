@@ -350,7 +350,7 @@ describe('Connection Resolver (cli/lib/database.mjs)', () => {
     };
     assert.equal(
       psqlConnString(conn),
-      'host=myhost.rds.amazonaws.com port=5432 dbname=postgres user=boa_admin sslmode=require'
+      'host=myhost.rds.amazonaws.com port=5432 dbname=postgres user=boa_admin sslmode=require connect_timeout=15'
     );
   });
 });

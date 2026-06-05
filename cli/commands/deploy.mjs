@@ -209,6 +209,13 @@ export default async function deploy(_args, opts = {}) {
           parameters.CertificateArn = cfg.certificateArn;
         }
 
+        // RDS-only params are discovered once at init (the default VPC
+        // and its subnets) and never stored in config. On an update,
+        // reuse the values CloudFormation already holds.
+        const usePreviousValue = databaseType === 'rds'
+          ? ['DefaultVpcId', 'DbSubnetIds']
+          : [];
+
         // One subtask per product concept (Database, File storage,
         // API, Firewall). Each subtask blocks on two promises tied
         // to the CloudFormation event stream: the concept resolves
@@ -254,6 +261,7 @@ export default async function deploy(_args, opts = {}) {
           stackName, region,
           templateUrl: state.templateUrl,
           parameters,
+          usePreviousValue,
           onEvent: handleEvent,
         }).then(() => {
           // A no-op update emits no events for our concepts — make

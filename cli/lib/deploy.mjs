@@ -479,12 +479,20 @@ async function cleanupStalledStack(stackName, region) {
   }
 }
 
-export function writeParamsFile(params) {
-  const entries = Object.entries(params).filter(([, v]) => v != null && v !== '');
-  const json = entries.map(([k, v]) => ({
-    ParameterKey: k,
-    ParameterValue: String(v),
-  }));
+// Build the CloudFormation `--parameters` file. Names listed in
+// `usePreviousValue` and not present in `params` are emitted as
+// `UsePreviousValue: true` so an `update-stack` reuses the value CFN
+// already holds — used for parameters discovered once at init (e.g. the
+// RDS DefaultVpcId / DbSubnetIds) that the deploy path cannot recompute.
+export function writeParamsFile(params, usePreviousValue = []) {
+  const json = Object.entries(params)
+    .filter(([, v]) => v != null && v !== '')
+    .map(([k, v]) => ({ ParameterKey: k, ParameterValue: String(v) }));
+  for (const name of usePreviousValue) {
+    if (params[name] == null || params[name] === '') {
+      json.push({ ParameterKey: name, UsePreviousValue: true });
+    }
+  }
   const path = join(tmpdir(), `boa-cfn-params-${Date.now()}-${process.pid}.json`);
   writeFileSync(path, JSON.stringify(json));
   return path;
@@ -499,11 +507,14 @@ export function writeParamsFile(params) {
 // when wrapping the deploy in a listr2 task tree.
 export async function deployStack({
   stackName, region, templateUrl, parameters, onEvent = null,
+  usePreviousValue = [],
 }) {
   await cleanupStalledStack(stackName, region);
   const exists = stackExists(stackName, region);
   const verb = exists ? 'update-stack' : 'create-stack';
-  const paramsFile = writeParamsFile(parameters);
+  // UsePreviousValue is only valid on update; a create must supply
+  // every required parameter.
+  const paramsFile = writeParamsFile(parameters, exists ? usePreviousValue : []);
 
   try {
     exec(

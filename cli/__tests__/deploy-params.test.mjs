@@ -58,4 +58,33 @@ describe('writeParamsFile', () => {
       assert.ok(typeof entry.ParameterValue === 'string', 'each value must be a string');
     }
   });
+
+  it('emits UsePreviousValue for named params absent from params', () => {
+    // The RDS update path: DefaultVpcId / DbSubnetIds are discovered at
+    // init and never repassed on deploy, so an update must reuse them.
+    const file = writeParamsFile(
+      { ProjectName: 'myapp', LambdaS3Key: 'lambda/abc.zip' },
+      ['DefaultVpcId', 'DbSubnetIds'],
+    );
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    const vpc = parsed.find((p) => p.ParameterKey === 'DefaultVpcId');
+    const subnets = parsed.find((p) => p.ParameterKey === 'DbSubnetIds');
+    assert.deepEqual(vpc, { ParameterKey: 'DefaultVpcId', UsePreviousValue: true });
+    assert.deepEqual(subnets, { ParameterKey: 'DbSubnetIds', UsePreviousValue: true });
+    assert.equal(parsed.length, 4);
+  });
+
+  it('does not emit UsePreviousValue when the param is supplied', () => {
+    // e.g. create-stack, where init passes the discovered values directly.
+    const file = writeParamsFile(
+      { ProjectName: 'myapp', DefaultVpcId: 'vpc-123' },
+      ['DefaultVpcId', 'DbSubnetIds'],
+    );
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    const vpc = parsed.find((p) => p.ParameterKey === 'DefaultVpcId');
+    assert.deepEqual(vpc, { ParameterKey: 'DefaultVpcId', ParameterValue: 'vpc-123' });
+    // DbSubnetIds was neither supplied nor present -> still reused.
+    const subnets = parsed.find((p) => p.ParameterKey === 'DbSubnetIds');
+    assert.deepEqual(subnets, { ParameterKey: 'DbSubnetIds', UsePreviousValue: true });
+  });
 });
